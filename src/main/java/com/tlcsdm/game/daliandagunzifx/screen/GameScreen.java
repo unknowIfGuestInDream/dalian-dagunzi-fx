@@ -63,6 +63,7 @@ import com.tlcsdm.game.daliandagunzifx.ui.Assets;
 import com.tlcsdm.game.daliandagunzifx.ui.BaseStageScreen;
 import com.tlcsdm.game.daliandagunzifx.ui.CardActor;
 import com.tlcsdm.game.daliandagunzifx.ui.Dialogs;
+import com.tlcsdm.game.daliandagunzifx.ui.Theme;
 import com.tlcsdm.game.daliandagunzifx.ui.UiUtils;
 
 /**
@@ -150,7 +151,7 @@ public class GameScreen extends BaseStageScreen {
         stage.addActor(handGroup);
 
         statusLabel = new Label("", assets.getLabelStyle());
-        statusLabel.setColor(Assets.STATUS);
+        statusLabel.setColor(Theme.STATUS);
         statusLabel.setAlignment(Align.center);
         stage.addActor(statusLabel);
 
@@ -170,7 +171,7 @@ public class GameScreen extends BaseStageScreen {
 
     private void buildInfoPanel() {
         infoPanel = new Table();
-        infoPanel.setBackground(assets.drawable(Assets.PANEL_BG));
+        infoPanel.setBackground(assets.drawable(Theme.PANEL));
         infoPanel.pad(10);
         infoPanel.defaults().left().padBottom(2);
         roundLabel = smallLabel();
@@ -190,7 +191,7 @@ public class GameScreen extends BaseStageScreen {
 
     private void buildTracker() {
         trackerTable = new Table();
-        trackerTable.setBackground(assets.drawable(Assets.PANEL_BG));
+        trackerTable.setBackground(assets.drawable(Theme.PANEL));
         trackerTable.pad(6);
         stage.addActor(trackerTable);
     }
@@ -349,7 +350,7 @@ public class GameScreen extends BaseStageScreen {
 
     private void animateDealing(Runnable onComplete) {
         setStatus("发牌中...");
-        showCenterBanner("发牌中", Assets.STATUS);
+        showCenterBanner("发牌中", Theme.STATUS);
         float interval = engine.isFirstRound() ? 0.16f : 0.08f;
         updateHumanHand(interval);
         int n = players[0].getHand().size();
@@ -394,7 +395,7 @@ public class GameScreen extends BaseStageScreen {
 
         tributeDisplayCards.addAll(giveCards);
         displayCenterCards("进贡", tributeDisplayCards, true);
-        showCenterBanner("进贡回合", Assets.GOLD);
+        showCenterBanner("进贡回合", Theme.ACCENT);
         updateHumanHand();
 
         boolean humanReceives = gives.get(0)[1] == 0;
@@ -520,7 +521,7 @@ public class GameScreen extends BaseStageScreen {
         TrumpInfo trumpInfo = engine.getTrumpInfo();
         if (trumpInfo != null && trumpInfo.getTrumpSuit() != null) {
             showCenterBanner("亮主 " + trumpInfo.getTrumpSuit().getDisplayName()
-                + trumpInfo.getTrumpRank().getDisplayName(), Assets.GOLD);
+                + trumpInfo.getTrumpRank().getDisplayName(), Theme.ACCENT);
         }
         updateInfoPanel();
         updatePlayersPanel();
@@ -1192,7 +1193,7 @@ public class GameScreen extends BaseStageScreen {
         float cy = viewH / 2f + 10f;
 
         Label title = new Label(centerTitle, assets.getLabelStyleSmall());
-        title.setColor(Assets.STATUS);
+        title.setColor(Theme.STATUS);
         title.pack();
         title.setPosition(cx - title.getWidth() / 2f, cy + CARD_H / 2f + 6f);
         centerGroup.addActor(title);
@@ -1211,10 +1212,10 @@ public class GameScreen extends BaseStageScreen {
     private void displayBuriedKitty() {
         if (engine.getKittyBloods() > 0) {
             displayCenterCards("扣王", engine.getKitty(), true);
-            showCenterBanner("扣王！+" + engine.getKittyBloods() + " 血", Assets.GOLD);
+            showCenterBanner("扣王！+" + engine.getKittyBloods() + " 血", Theme.ACCENT);
         } else {
             displayCenterCards("底牌", engine.getKitty(), false);
-            showCenterBanner("埋底完成", Assets.STATUS);
+            showCenterBanner("埋底完成", Theme.STATUS);
         }
     }
 
@@ -1296,11 +1297,11 @@ public class GameScreen extends BaseStageScreen {
             }
             label.setText(name);
             if (i == currentHighlightIdx) {
-                label.setColor(Assets.STATUS);
+                label.setColor(Theme.STATUS);
             } else if (i == dealerIdx) {
-                label.setColor(Assets.GOLD);
+                label.setColor(Theme.ACCENT);
             } else {
-                label.setColor(Color.WHITE);
+                label.setColor(Theme.FOREGROUND);
             }
             label.pack();
             // 顶部搭档名称按实际宽度水平居中，避免追加庄家标记后向右偏移

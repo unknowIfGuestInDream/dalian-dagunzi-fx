@@ -33,9 +33,9 @@ import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
 import com.badlogic.gdx.utils.Align;
 import com.tlcsdm.game.daliandagunzifx.DaGunZiGame;
-import com.tlcsdm.game.daliandagunzifx.ui.Assets;
 import com.tlcsdm.game.daliandagunzifx.ui.BaseStageScreen;
 import com.tlcsdm.game.daliandagunzifx.ui.RulesContent;
+import com.tlcsdm.game.daliandagunzifx.ui.Theme;
 import com.tlcsdm.game.daliandagunzifx.ui.UiUtils;
 
 /**
@@ -60,6 +60,7 @@ public class RulesScreen extends BaseStageScreen {
         stage.addActor(root);
 
         Label title = new Label("游戏规则", assets.getTitleStyle());
+        title.setColor(Theme.ACCENT);
         root.add(title).padBottom(12).row();
 
         Table content = new Table();
@@ -79,12 +80,15 @@ public class RulesScreen extends BaseStageScreen {
     }
 
     private void addSection(Table content, String heading, String[][] rows) {
-        Label h = new Label(heading, new Label.LabelStyle(assets.getFontMedium(), Assets.GOLD));
+        Label h = new Label(heading, assets.getLabelStyle());
+        h.setColor(Theme.ACCENT);
         content.add(h).left().colspan(2).padTop(14).padBottom(6).row();
         for (String[] row : rows) {
             Label term = new Label(row[0], assets.getLabelStyle());
+            term.setColor(Theme.FOREGROUND);
             term.setAlignment(Align.topLeft);
             Label desc = new Label(row[1], assets.getLabelStyleSmall());
+            desc.setColor(Theme.FOREGROUND_DIM);
             desc.setWrap(true);
             content.add(term).width(110).top().left().pad(4);
             content.add(desc).width(540).top().left().pad(4).row();

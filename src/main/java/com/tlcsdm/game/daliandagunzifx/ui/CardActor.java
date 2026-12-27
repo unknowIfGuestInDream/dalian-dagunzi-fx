@@ -43,14 +43,15 @@ import com.tlcsdm.game.daliandagunzifx.model.Rank;
  */
 public class CardActor extends Actor {
 
-    public static final float CARD_WIDTH = 80f;
-    public static final float CARD_HEIGHT = 106f;
+    public static final float CARD_WIDTH = DesignTokens.CARD_WIDTH;
+    public static final float CARD_HEIGHT = DesignTokens.CARD_HEIGHT;
 
-    private static final Color BORDER = new Color(0.6f, 0.6f, 0.6f, 1f);
     private static final GlyphLayout LAYOUT = new GlyphLayout();
 
     private final Assets assets;
     private final Card card;
+    // 复用的临时色：保存/恢复 batch 颜色，避免 draw 中每帧每张牌 cpy() 分配（PERF-03）。
+    private final Color tmpColor = new Color();
     private boolean faceUp;
     private boolean selected;
 
@@ -87,25 +88,30 @@ public class CardActor extends Actor {
         float y = getY();
         float w = getWidth();
         float h = getHeight();
-        Color prev = batch.getColor().cpy();
+        tmpColor.set(batch.getColor());
+        Color prev = tmpColor;
         float a = prev.a * parentAlpha * getColor().a;
+
+        // 柔和投影：在牌体右下方偏移绘制半透明暗色矩形，增强牌面层次（审计 E.3「柔和阴影」）。
+        fill(batch, x + DesignTokens.CARD_SHADOW_OFFSET, y - DesignTokens.CARD_SHADOW_OFFSET,
+            w, h, DesignTokens.CARD_SHADOW, a * DesignTokens.CARD_SHADOW_ALPHA);
 
         // 边框（选中时金色高亮）
         if (selected) {
-            fill(batch, x - 2, y - 2, w + 4, h + 4, Assets.GOLD, a);
+            fill(batch, x - 2, y - 2, w + 4, h + 4, DesignTokens.GOLD, a);
         } else {
-            fill(batch, x - 1, y - 1, w + 2, h + 2, BORDER, a);
+            fill(batch, x - 1, y - 1, w + 2, h + 2, DesignTokens.CARD_BORDER, a);
         }
 
         if (!faceUp || card == null) {
-            fill(batch, x, y, w, h, Assets.CARD_BACK, a);
-            fill(batch, x + 4, y + 4, w - 8, h - 8, new Color(0.08f, 0.26f, 0.6f, 1f), a);
+            fill(batch, x, y, w, h, DesignTokens.CARD_BACK, a);
+            fill(batch, x + 4, y + 4, w - 8, h - 8, DesignTokens.CARD_BACK_INNER, a);
             batch.setColor(prev);
             return;
         }
 
         // 牌面白底
-        fill(batch, x, y, w, h, Color.WHITE, a);
+        fill(batch, x, y, w, h, DesignTokens.CARD_FACE, a);
 
         Color col = colorOf(card);
         boolean joker = card.getRank() == Rank.BIG_JOKER || card.getRank() == Rank.SMALL_JOKER;
@@ -183,16 +189,16 @@ public class CardActor extends Actor {
     /** 牌面文字颜色，对应原版本 {@code getCardColor}。 */
     public static Color colorOf(Card card) {
         if (card.getRank() == Rank.BIG_JOKER) {
-            return Assets.HEART_COLOR;
+            return DesignTokens.HEART;
         }
         if (card.getRank() == Rank.SMALL_JOKER || card.getSuit() == null) {
-            return Assets.JOKER_SMALL_COLOR;
+            return DesignTokens.JOKER_SMALL;
         }
         return switch (card.getSuit()) {
-            case SPADE -> Assets.SPADE_COLOR;
-            case HEART -> Assets.HEART_COLOR;
-            case DIAMOND -> Assets.DIAMOND_COLOR;
-            case CLUB -> Assets.CLUB_COLOR;
+            case SPADE -> DesignTokens.SPADE;
+            case HEART -> DesignTokens.HEART;
+            case DIAMOND -> DesignTokens.DIAMOND;
+            case CLUB -> DesignTokens.CLUB;
         };
     }
 }

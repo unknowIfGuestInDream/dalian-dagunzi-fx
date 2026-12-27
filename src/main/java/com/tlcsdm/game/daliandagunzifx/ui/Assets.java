@@ -88,19 +88,18 @@ public final class Assets implements Disposable {
     private Window.WindowStyle windowStyle;
     private TextField.TextFieldStyle textFieldStyle;
 
-    // ======================== 颜色常量（对应原 JavaFX 版本）========================
-    public static final Color TABLE_LIGHT = rgb(0x2d8a4e);
-    public static final Color TABLE_DARK = rgb(0x1a1a2e);
-    public static final Color SPADE_COLOR = rgb(0x1a1a1a);
-    public static final Color HEART_COLOR = rgb(0xcc0000);
-    public static final Color DIAMOND_COLOR = rgb(0x0066bb);
-    public static final Color CLUB_COLOR = rgb(0x228833);
-    public static final Color JOKER_SMALL_COLOR = rgb(0x333333);
-    public static final Color GOLD = rgb(0xffd700);
-    public static final Color GOLD_BTN = rgb(0xd4af37);
-    public static final Color CARD_BACK = rgb(0x2255aa);
-    public static final Color STATUS = rgb(0xffdd57);
-    public static final Color PANEL_BG = new Color(0f, 0f, 0f, 0.3f);
+    // ======================== 颜色常量（统一取自 DesignTokens，保留旧名以兼容既有引用）========================
+    public static final Color TABLE_LIGHT = DesignTokens.TABLE_LIGHT;
+    public static final Color TABLE_DARK = DesignTokens.TABLE_DARK;
+    public static final Color SPADE_COLOR = DesignTokens.SPADE;
+    public static final Color HEART_COLOR = DesignTokens.HEART;
+    public static final Color DIAMOND_COLOR = DesignTokens.DIAMOND;
+    public static final Color CLUB_COLOR = DesignTokens.CLUB;
+    public static final Color JOKER_SMALL_COLOR = DesignTokens.JOKER_SMALL;
+    public static final Color GOLD = DesignTokens.GOLD;
+    public static final Color GOLD_BTN = DesignTokens.GOLD_BTN;
+    public static final Color CARD_BACK = DesignTokens.CARD_BACK;
+    public static final Color STATUS = DesignTokens.STATUS_YELLOW;
 
     public void load() {
         whitePixel = createWhitePixel();
@@ -110,12 +109,12 @@ public final class Assets implements Disposable {
         if (fontFile != null) {
             try {
                 generator = new FreeTypeFontGenerator(fontFile);
-                fontSmall = genFont(14);
-                fontMedium = genFont(18);
-                fontLarge = genFont(28);
-                fontTitle = genFont(48);
-                fontCardCorner = genFont(15);
-                fontCardCenter = genFont(30);
+                fontSmall = genFont(DesignTokens.FONT_SMALL);
+                fontMedium = genFont(DesignTokens.FONT_MEDIUM);
+                fontLarge = genFont(DesignTokens.FONT_LARGE);
+                fontTitle = genFont(DesignTokens.FONT_TITLE);
+                fontCardCorner = genFont(DesignTokens.FONT_CARD_CORNER);
+                fontCardCenter = genFont(DesignTokens.FONT_CARD_CENTER);
                 log.info("已加载中文字体：{}", fontFile.path());
             } catch (Exception e) {
                 log.warn("TrueType 字体加载失败，回退默认位图字体（中文可能无法显示）", e);
@@ -188,37 +187,39 @@ public final class Assets implements Disposable {
     private void buildStyles() {
         labelStyle = new Label.LabelStyle(fontMedium, Color.WHITE);
         labelStyleSmall = new Label.LabelStyle(fontSmall, Color.WHITE);
-        titleStyle = new Label.LabelStyle(fontTitle, GOLD);
+        // 标题字色取白，实际显示色由各界面按主题 setColor 驱动（深色→金、浅色→深琥珀），
+        // 避免样式内烘焙固定金色后与 setColor 相乘得到意外色。
+        titleStyle = new Label.LabelStyle(fontTitle, Color.WHITE);
 
         buttonStyle = new TextButton.TextButtonStyle();
         buttonStyle.font = fontMedium;
         buttonStyle.fontColor = Color.BLACK;
-        buttonStyle.up = drawable(GOLD_BTN);
-        buttonStyle.down = drawable(rgb(0xb8962d));
-        buttonStyle.over = drawable(rgb(0xe5c040));
-        buttonStyle.disabled = drawable(rgb(0x888888));
-        buttonStyle.disabledFontColor = rgb(0xdddddd);
+        buttonStyle.up = drawable(DesignTokens.GOLD_BTN);
+        buttonStyle.down = drawable(DesignTokens.GOLD_BTN_DOWN);
+        buttonStyle.over = drawable(DesignTokens.GOLD_BTN_OVER);
+        buttonStyle.disabled = drawable(DesignTokens.DISABLED);
+        buttonStyle.disabledFontColor = DesignTokens.DISABLED_FG;
 
         dangerButtonStyle = new TextButton.TextButtonStyle();
         dangerButtonStyle.font = fontMedium;
         dangerButtonStyle.fontColor = Color.WHITE;
-        dangerButtonStyle.up = drawable(rgb(0xcc0000));
-        dangerButtonStyle.down = drawable(rgb(0x990000));
-        dangerButtonStyle.over = drawable(rgb(0xdd2222));
-        dangerButtonStyle.disabled = drawable(rgb(0x888888));
-        dangerButtonStyle.disabledFontColor = rgb(0xdddddd);
+        dangerButtonStyle.up = drawable(DesignTokens.DANGER);
+        dangerButtonStyle.down = drawable(DesignTokens.DANGER_DOWN);
+        dangerButtonStyle.over = drawable(DesignTokens.DANGER_OVER);
+        dangerButtonStyle.disabled = drawable(DesignTokens.DISABLED);
+        dangerButtonStyle.disabledFontColor = DesignTokens.DISABLED_FG;
 
         windowStyle = new Window.WindowStyle();
         windowStyle.titleFont = fontMedium;
         windowStyle.titleFontColor = GOLD;
-        windowStyle.background = drawable(new Color(0.12f, 0.12f, 0.18f, 0.96f));
+        windowStyle.background = drawable(DesignTokens.WINDOW_BG);
 
         textFieldStyle = new TextField.TextFieldStyle();
         textFieldStyle.font = fontMedium;
         textFieldStyle.fontColor = Color.WHITE;
-        textFieldStyle.background = drawable(new Color(1f, 1f, 1f, 0.12f));
+        textFieldStyle.background = drawable(DesignTokens.FIELD_BG);
         textFieldStyle.cursor = drawable(Color.WHITE);
-        textFieldStyle.selection = drawable(new Color(0.3f, 0.5f, 0.9f, 0.5f));
+        textFieldStyle.selection = drawable(DesignTokens.FIELD_SELECTION);
     }
 
     private Texture createWhitePixel() {
@@ -373,14 +374,6 @@ public final class Assets implements Disposable {
 
     public TextField.TextFieldStyle getTextFieldStyle() {
         return textFieldStyle;
-    }
-
-    private static Color rgb(int hex) {
-        return new Color(
-            ((hex >> 16) & 0xff) / 255f,
-            ((hex >> 8) & 0xff) / 255f,
-            (hex & 0xff) / 255f,
-            1f);
     }
 
     @Override

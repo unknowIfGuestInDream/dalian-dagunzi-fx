@@ -33,7 +33,6 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.scenes.scene2d.Stage;
 import com.badlogic.gdx.utils.viewport.ScreenViewport;
 import com.tlcsdm.game.daliandagunzifx.DaGunZiGame;
-import com.tlcsdm.game.daliandagunzifx.config.AppConfig;
 
 /**
  * 所有界面的基类：封装 {@link Stage}、视口、清屏与生命周期。
@@ -50,15 +49,18 @@ public abstract class BaseStageScreen extends ScreenAdapter {
         this.game = game;
         this.assets = game.getAssets();
         this.stage = new Stage(new ScreenViewport());
+        // 构建子类 UI 前先按当前配置套用主题，确保面板/文字取到正确的主题色。
+        Theme.refresh();
     }
 
     /** 当前主题下的牌桌背景色。 */
     protected Color backgroundColor() {
-        return AppConfig.getInstance().isDarkTheme() ? Assets.TABLE_DARK : Assets.TABLE_LIGHT;
+        return Theme.BACKGROUND;
     }
 
     @Override
     public void show() {
+        Theme.refresh();
         Gdx.input.setInputProcessor(stage);
     }
 
