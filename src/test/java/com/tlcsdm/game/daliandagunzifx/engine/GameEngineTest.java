@@ -64,6 +64,36 @@ class GameEngineTest {
     }
 
     @Test
+    void testStartNewRoundWithSeedIsReproducible() {
+        Player[] playersA = new Player[]{
+            new Player(0, "A0", false), new Player(1, "A1", false),
+            new Player(2, "A2", false), new Player(3, "A3", false)
+        };
+        Player[] playersB = new Player[]{
+            new Player(0, "B0", false), new Player(1, "B1", false),
+            new Player(2, "B2", false), new Player(3, "B3", false)
+        };
+        GameEngine engineA = new GameEngine(playersA);
+        GameEngine engineB = new GameEngine(playersB);
+        engineA.startNewRound(new java.util.Random(2026L));
+        engineB.startNewRound(new java.util.Random(2026L));
+
+        for (int i = 0; i < 4; i++) {
+            List<Card> handA = playersA[i].getHand();
+            List<Card> handB = playersB[i].getHand();
+            assertEquals(handA.size(), handB.size());
+            for (int j = 0; j < handA.size(); j++) {
+                assertEquals(handA.get(j).getId(), handB.get(j).getId(),
+                    "相同种子发牌，玩家 " + i + " 的第 " + j + " 张牌应一致");
+            }
+        }
+        for (int j = 0; j < 6; j++) {
+            assertEquals(engineA.getKitty().get(j).getId(), engineB.getKitty().get(j).getId(),
+                "相同种子发牌，底牌应一致");
+        }
+    }
+
+    @Test
     void testDeclareTrump() {
         engine.startNewRound();
         engine.declareTrump(0, Suit.SPADE);

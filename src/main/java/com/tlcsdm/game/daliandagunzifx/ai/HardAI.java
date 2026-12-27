@@ -37,7 +37,6 @@ import com.tlcsdm.game.daliandagunzifx.model.Suit;
 import com.tlcsdm.game.daliandagunzifx.tracker.CardTracker;
 
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 
 public class HardAI implements AIStrategy {
 
@@ -52,11 +51,53 @@ public class HardAI implements AIStrategy {
     private static final double WIN_THRESHOLD_BONUS = 10000.0;
     /** ISMCTS UCB1 探索常数 C（越大越倾向于探索未访问节点） */
     private static final double UCB_CONSTANT = Math.sqrt(2.0);
+    /**
+     * ISMCTS 默认迭代预算上限。搜索以「迭代数」为主控、墙钟 {@link #TIME_LIMIT_MS} 为兜底，
+     * 两者任一到达即停。默认值较大以在生产环境下由墙钟主导（行为≈原实现），
+     * 测试/自对弈通过构造器传入较小迭代数即可获得可复现、可回归的搜索。
+     */
+    private static final int DEFAULT_MAX_ITERATIONS = 20000;
+
+    /** 搜索随机源（可注入种子以复现）。 */
+    private final Random rng;
+    /** ISMCTS 单次决策迭代数上限（主控预算）。 */
+    private final int maxIterations;
+    /** 最近一次 ISMCTS 搜索实际完成的迭代数（可观测，便于基准/回归）。 */
+    private int lastSearchIterations;
+    /** 最近一次 ISMCTS 搜索中被捕获的模拟异常计数（不再静默吞掉，便于观测，AI-09）。 */
+    private int lastSearchExceptions;
 
     public HardAI(CardTracker cardTracker) {
+        this(cardTracker, DEFAULT_MAX_ITERATIONS, new Random());
+    }
+
+    /**
+     * 以固定种子与迭代上限构造，便于可复现的自对弈评估、性能回归与单元测试。
+     *
+     * @param cardTracker   记牌器
+     * @param maxIterations ISMCTS 单次决策迭代上限（&gt;0）
+     * @param seed          搜索随机种子
+     */
+    public HardAI(CardTracker cardTracker, int maxIterations, long seed) {
+        this(cardTracker, maxIterations, new Random(seed));
+    }
+
+    private HardAI(CardTracker cardTracker, int maxIterations, Random rng) {
         this.cardTracker = cardTracker;
         this.rolloutAI = new EasyAI();
         this.fallbackAI = new MediumAI(cardTracker);
+        this.maxIterations = Math.max(1, maxIterations);
+        this.rng = rng;
+    }
+
+    /** 最近一次 ISMCTS 搜索实际完成的迭代数（无搜索发生时为 0）。 */
+    public int getLastSearchIterations() {
+        return lastSearchIterations;
+    }
+
+    /** 最近一次 ISMCTS 搜索中捕获的模拟异常计数（用于观测搜索健壮性，AI-09）。 */
+    public int getLastSearchExceptions() {
+        return lastSearchExceptions;
     }
 
     @Override
@@ -242,8 +283,14 @@ public class HardAI implements AIStrategy {
         int aiIndex = player.getId();
 
         long startTime = System.currentTimeMillis();
+        lastSearchIterations = 0;
+        lastSearchExceptions = 0;
 
-        while (System.currentTimeMillis() - startTime < TIME_LIMIT_MS) {
+        // 以「迭代数」为主控预算、墙钟 TIME_LIMIT_MS 为兜底：任一到达即停。
+        // 固定迭代数 + 注入种子可使搜索完全可复现，便于自对弈评估与性能回归。
+        while (lastSearchIterations < maxIterations
+               && System.currentTimeMillis() - startTime < TIME_LIMIT_MS) {
+            lastSearchIterations++;
             // 1. 采样一个与公开信息相容的确定化（随机分配未知手牌）
             GameEngine state = createDeterminization(player, engine);
 
@@ -261,7 +308,7 @@ public class HardAI implements AIStrategy {
             List<List<Card>> untried = node.getUntriedMoves(validMoves);
             ISMCTSNode selected;
             if (!untried.isEmpty()) {
-                List<Card> move = untried.get(ThreadLocalRandom.current().nextInt(untried.size()));
+                List<Card> move = untried.get(rng.nextInt(untried.size()));
                 selected = node.addChild(move);
             } else {
                 selected = node.ucbSelect(validMoves);
@@ -273,6 +320,7 @@ public class HardAI implements AIStrategy {
             try {
                 state.playCards(aiIndex, selected.action);
             } catch (Exception e) {
+                lastSearchExceptions++;
                 continue;
             }
 
@@ -325,12 +373,13 @@ public class HardAI implements AIStrategy {
             List<List<Card>> untried = node.getUntriedMoves(validMoves);
             if (!untried.isEmpty()) {
                 // 展开：随机选一个未尝试动作，加入树并停止向下展开
-                List<Card> move = untried.get(ThreadLocalRandom.current().nextInt(untried.size()));
+                List<Card> move = untried.get(rng.nextInt(untried.size()));
                 ISMCTSNode child = node.addChild(move);
                 path.add(child);
                 try {
                     state.playCards(aiIndex, move);
                 } catch (Exception ignored) {
+                    lastSearchExceptions++;
                 }
                 break;
             } else {
@@ -342,6 +391,7 @@ public class HardAI implements AIStrategy {
                 try {
                     state.playCards(aiIndex, selected.action);
                 } catch (Exception e) {
+                    lastSearchExceptions++;
                     break;
                 }
                 node = selected;
@@ -437,7 +487,7 @@ public class HardAI implements AIStrategy {
         }
 
         // Shuffle unknown cards for random redistribution
-        Collections.shuffle(unknownCards);
+        Collections.shuffle(unknownCards, rng);
 
         // Distribute to opponents respecting void suit constraints
         TrumpInfo trumpInfo = engine.getTrumpInfo();
@@ -478,10 +528,10 @@ public class HardAI implements AIStrategy {
     }
 
     private double simulateToEnd(GameEngine sim, int aiIndex) {
-        int maxIterations = MAX_SIMULATION_ITERATIONS;
+        int maxSteps = MAX_SIMULATION_ITERATIONS;
         int iter = 0;
 
-        while (sim.getPhase() == GamePhase.PLAYING && iter++ < maxIterations) {
+        while (sim.getPhase() == GamePhase.PLAYING && iter++ < maxSteps) {
             if (sim.getTrickCardsPlayed() == 4) {
                 sim.evaluateTrick();
                 if (sim.isRoundOver()) break;
@@ -495,6 +545,7 @@ public class HardAI implements AIStrategy {
                 List<Card> play = rolloutAI.chooseCards(currentPlayer, sim);
                 sim.playCards(currentIndex, play);
             } catch (Exception e) {
+                lastSearchExceptions++;
                 break;
             }
         }
@@ -504,6 +555,7 @@ public class HardAI implements AIStrategy {
             try {
                 sim.evaluateTrick();
             } catch (Exception ignored) {
+                lastSearchExceptions++;
             }
         }
 
@@ -574,7 +626,7 @@ public class HardAI implements AIStrategy {
 
         // Limit candidates to avoid combinatorial explosion
         if (candidates.size() > MAX_CANDIDATES) {
-            Collections.shuffle(candidates);
+            Collections.shuffle(candidates, rng);
             candidates = new ArrayList<>(candidates.subList(0, MAX_CANDIDATES));
         }
 

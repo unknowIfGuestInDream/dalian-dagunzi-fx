@@ -38,13 +38,16 @@ public class CardTracker {
     private final List<Card> allCards;
     private final Set<Card> playedCards;
     private final Map<Integer, Set<Suit>> playerVoidSuits;
+    private final Map<Integer, List<Card>> playedByPlayer;
 
     public CardTracker() {
         allCards = buildFullDeck();
         playedCards = new HashSet<>();
         playerVoidSuits = new HashMap<>();
+        playedByPlayer = new HashMap<>();
         for (int i = 0; i < 4; i++) {
             playerVoidSuits.put(i, new HashSet<>());
+            playedByPlayer.put(i, new ArrayList<>());
         }
     }
 
@@ -73,10 +76,36 @@ public class CardTracker {
         for (Set<Suit> suits : playerVoidSuits.values()) {
             suits.clear();
         }
+        for (List<Card> cards : playedByPlayer.values()) {
+            cards.clear();
+        }
     }
 
     public void cardPlayed(Card card, int playerIndex) {
         playedCards.add(card);
+        playedByPlayer.computeIfAbsent(playerIndex, k -> new ArrayList<>()).add(card);
+    }
+
+    /**
+     * 返回指定玩家至今已打出的全部牌（按出牌顺序）。用于对手建模：
+     * 据此重建「某对手已出哪些牌」，为确定化/缺门推断提供比全局已出牌集合更细的约束。
+     *
+     * @param playerIndex 玩家下标（0-3）
+     * @return 该玩家已出牌的不可变视图；未知玩家返回空列表
+     */
+    public List<Card> getPlayedCardsByPlayer(int playerIndex) {
+        List<Card> cards = playedByPlayer.get(playerIndex);
+        return cards == null ? List.of() : Collections.unmodifiableList(cards);
+    }
+
+    /**
+     * 返回指定玩家至今已打出的牌数。
+     *
+     * @param playerIndex 玩家下标（0-3）
+     */
+    public int getPlayedCountByPlayer(int playerIndex) {
+        List<Card> cards = playedByPlayer.get(playerIndex);
+        return cards == null ? 0 : cards.size();
     }
 
     public void markVoidSuit(int playerIndex, Suit suit) {
