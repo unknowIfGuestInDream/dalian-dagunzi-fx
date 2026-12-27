@@ -45,12 +45,16 @@ public abstract class BaseStageScreen extends ScreenAdapter {
     protected final Assets assets;
     protected final Stage stage;
 
+    /** 本屏 UI 构建时所用的主题（深=true）。用于在再次显示时检测主题是否已变更。 */
+    private boolean builtThemeDark;
+
     protected BaseStageScreen(DaGunZiGame game) {
         this.game = game;
         this.assets = game.getAssets();
         this.stage = new Stage(new ScreenViewport());
         // 构建子类 UI 前先按当前配置套用主题，确保面板/文字取到正确的主题色。
         Theme.refresh();
+        this.builtThemeDark = Theme.isDark();
     }
 
     /** 当前主题下的牌桌背景色。 */
@@ -60,8 +64,30 @@ public abstract class BaseStageScreen extends ScreenAdapter {
 
     @Override
     public void show() {
-        Theme.refresh();
+        applyThemeChangeIfNeeded();
         Gdx.input.setInputProcessor(stage);
+    }
+
+    /**
+     * 同步当前主题；若与本屏构建时的主题不同，则触发 {@link #rebuildForTheme()} 整屏重建。
+     * 供 {@code show()} 与「主题切换」入口共用，确保 {@code builtThemeDark} 与实际渲染一致。
+     */
+    protected final void applyThemeChangeIfNeeded() {
+        Theme.refresh();
+        // 仅刷新共享调色板不足以更新已复制颜色的标签与已烘焙的面板 drawable，须整屏重建以避免
+        // 主题混杂（背景新、文字旧）。
+        if (Theme.isDark() != builtThemeDark) {
+            builtThemeDark = Theme.isDark();
+            rebuildForTheme();
+        }
+    }
+
+    /**
+     * 主题在本屏显示期间发生变化时的重建钩子：能安全重建的屏幕（菜单/规则）重写此方法整屏重搭，
+     * 使已构建的文字色与面板 drawable 跟随新主题。对局进行中的 {@code GameScreen} 不可中途重建
+     * （且游戏内无主题入口，不会触发），故保留默认空实现。
+     */
+    protected void rebuildForTheme() {
     }
 
     @Override

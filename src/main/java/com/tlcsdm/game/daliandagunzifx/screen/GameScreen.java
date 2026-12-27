@@ -62,6 +62,7 @@ import com.tlcsdm.game.daliandagunzifx.tracker.CardTracker;
 import com.tlcsdm.game.daliandagunzifx.ui.Assets;
 import com.tlcsdm.game.daliandagunzifx.ui.BaseStageScreen;
 import com.tlcsdm.game.daliandagunzifx.ui.CardActor;
+import com.tlcsdm.game.daliandagunzifx.ui.DesignTokens;
 import com.tlcsdm.game.daliandagunzifx.ui.Dialogs;
 import com.tlcsdm.game.daliandagunzifx.ui.Theme;
 import com.tlcsdm.game.daliandagunzifx.ui.UiUtils;
@@ -212,7 +213,7 @@ public class GameScreen extends BaseStageScreen {
 
     private void buildToolbar() {
         toolbar = new Table();
-        toolbar.defaults().padRight(8);
+        toolbar.defaults().padRight(DesignTokens.SPACE_S);
         toolbar.add(UiUtils.button("规则", assets.getButtonStyle(),
             () -> game.setScreen(new RulesScreen(game, this)))).width(90).height(40);
         toolbar.add(UiUtils.button("看底牌", assets.getButtonStyle(), this::viewKittyByRule))
@@ -252,14 +253,15 @@ public class GameScreen extends BaseStageScreen {
         statusLabel.setPosition(0, h - 28);
 
         infoPanel.pack();
-        infoPanel.setPosition(w - infoPanel.getWidth() - 12, h - infoPanel.getHeight() - 12);
+        infoPanel.setPosition(w - infoPanel.getWidth() - DesignTokens.SPACE_M,
+            h - infoPanel.getHeight() - DesignTokens.SPACE_M);
 
         trackerTable.pack();
-        trackerTable.setPosition(w - trackerTable.getWidth() - 12,
+        trackerTable.setPosition(w - trackerTable.getWidth() - DesignTokens.SPACE_M,
             infoPanel.getY() - trackerTable.getHeight() - 10);
 
         toolbar.pack();
-        toolbar.setPosition(12, h - toolbar.getHeight() - 12);
+        toolbar.setPosition(DesignTokens.SPACE_M, h - toolbar.getHeight() - DesignTokens.SPACE_M);
 
         // 玩家名称位置：下(你)/左/上(搭档)/右；顶部搭档下移，避免与顶部状态栏重叠
         playerNameLabels[0].setPosition(20, 132);
@@ -1281,7 +1283,8 @@ public class GameScreen extends BaseStageScreen {
             + " | 对方队伍：" + levels[1].getDisplayName());
 
         infoPanel.pack();
-        infoPanel.setPosition(viewW - infoPanel.getWidth() - 12, viewH - infoPanel.getHeight() - 12);
+        infoPanel.setPosition(viewW - infoPanel.getWidth() - DesignTokens.SPACE_M,
+            viewH - infoPanel.getHeight() - DesignTokens.SPACE_M);
     }
 
     private void updatePlayersPanel() {
@@ -1377,7 +1380,7 @@ public class GameScreen extends BaseStageScreen {
             .width(28).center();
 
         trackerTable.pack();
-        trackerTable.setPosition(viewW - trackerTable.getWidth() - 12,
+        trackerTable.setPosition(viewW - trackerTable.getWidth() - DesignTokens.SPACE_M,
             infoPanel.getY() - trackerTable.getHeight() - 10);
 
         // 右侧玩家名牌下移到记牌器下方，避免与记牌器重合

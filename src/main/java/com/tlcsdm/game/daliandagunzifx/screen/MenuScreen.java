@@ -127,14 +127,13 @@ public class MenuScreen extends BaseStageScreen {
     }
 
     /**
-     * 深色主题开关：切换后立即套用新主题调色板并重建菜单，使标题/副标题等桌面文字即时随主题变色。
+     * 深色主题开关：切换后通过基类统一入口套用新主题并整屏重建，使标题/副标题等桌面文字即时随主题变色。
      */
     private TextButton themeToggleButton(AppConfig cfg) {
         TextButton btn = new TextButton(label("深色主题", cfg.isDarkTheme()), assets.getButtonStyle());
         UiUtils.onClick(btn, () -> {
             cfg.setDarkTheme(!cfg.isDarkTheme());
-            Theme.refresh();
-            build();
+            applyThemeChangeIfNeeded();
         });
         return btn;
     }
@@ -179,6 +178,11 @@ public class MenuScreen extends BaseStageScreen {
     @Override
     public void resize(int width, int height) {
         super.resize(width, height);
+        build();
+    }
+
+    @Override
+    protected void rebuildForTheme() {
         build();
     }
 }

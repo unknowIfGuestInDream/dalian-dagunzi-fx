@@ -99,10 +99,12 @@ public final class Theme {
             BACKGROUND.set(DesignTokens.TABLE_LIGHT);
             // 浅色桌布下加深面板，保证面板内白字/彩字对比度（面板内文字在两主题下均保持浅色）。
             PANEL.set(0f, 0.04f, 0.02f, 0.46f);
+            // 浅绿桌布明度偏高，桌面浮动文字须取足够深的颜色才可读：以下取值对 TABLE_LIGHT 的
+            // WCAG 对比度均 ≥4:1（前景 ~5.2、次级 ~4.6、强调 ~4.8、状态 ~4.1），由 ThemeTest 守护。
             FOREGROUND.set(0.09f, 0.16f, 0.11f, 1f);
-            FOREGROUND_DIM.set(0.20f, 0.28f, 0.22f, 1f);
-            ACCENT.set(0.49f, 0.31f, 0.0f, 1f);
-            STATUS.set(0.58f, 0.26f, 0.0f, 1f);
+            FOREGROUND_DIM.set(0.12f, 0.20f, 0.14f, 1f);
+            ACCENT.set(0.25f, 0.14f, 0.0f, 1f);
+            STATUS.set(0.42f, 0.09f, 0.0f, 1f);
         }
         appliedDark = dark;
     }

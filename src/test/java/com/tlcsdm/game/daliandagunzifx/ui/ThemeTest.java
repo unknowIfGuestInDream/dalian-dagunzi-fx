@@ -48,6 +48,25 @@ class ThemeTest {
         return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
     }
 
+    /** sRGB 分量线性化（WCAG 相对亮度用）。 */
+    private static double linear(float c) {
+        return c <= 0.03928f ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+
+    /** WCAG 相对亮度。 */
+    private static double relLum(Color c) {
+        return 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+    }
+
+    /** 两色的 WCAG 对比度（1~21）。 */
+    private static double contrast(Color a, Color b) {
+        double la = relLum(a);
+        double lb = relLum(b);
+        double hi = Math.max(la, lb);
+        double lo = Math.min(la, lb);
+        return (hi + 0.05) / (lo + 0.05);
+    }
+
     @Test
     void testDarkThemeUsesLightForegroundOnDarkBackground() {
         Theme.apply(true);
@@ -97,6 +116,27 @@ class ThemeTest {
             assertEquals(1f, Theme.ACCENT.a, 1e-6, "强调色必须不透明");
             assertEquals(1f, Theme.STATUS.a, 1e-6, "状态色必须不透明");
             assertTrue(Theme.PANEL.a > 0f && Theme.PANEL.a < 1f, "面板背景应为半透明");
+        }
+    }
+
+    /**
+     * 回归保护（Sourcery 指摘「浅色主题文字难辨认」）：两种主题下桌面浮动文字对背景的 WCAG 对比度
+     * 均须达标——主前景 ≥4.5（AA 正文），强调/状态/次级前景 ≥3.0（AA 大字/UI 下限）。
+     */
+    @Test
+    void testAllTextTokensMeetContrastInBothThemes() {
+        for (boolean dark : new boolean[]{true, false}) {
+            Theme.apply(!dark);
+            Theme.apply(dark);
+            String tag = dark ? "深色" : "浅色";
+            assertTrue(contrast(Theme.FOREGROUND, Theme.BACKGROUND) >= 4.5,
+                tag + "主题前景文字对背景对比度应 ≥4.5");
+            assertTrue(contrast(Theme.FOREGROUND_DIM, Theme.BACKGROUND) >= 3.0,
+                tag + "主题次级文字对背景对比度应 ≥3.0");
+            assertTrue(contrast(Theme.ACCENT, Theme.BACKGROUND) >= 3.0,
+                tag + "主题强调色对背景对比度应 ≥3.0");
+            assertTrue(contrast(Theme.STATUS, Theme.BACKGROUND) >= 3.0,
+                tag + "主题状态色对背景对比度应 ≥3.0");
         }
     }
 }

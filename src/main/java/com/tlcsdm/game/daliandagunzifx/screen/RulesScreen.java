@@ -106,4 +106,10 @@ public class RulesScreen extends BaseStageScreen {
         stage.clear();
         build();
     }
+
+    @Override
+    protected void rebuildForTheme() {
+        stage.clear();
+        build();
+    }
 }
