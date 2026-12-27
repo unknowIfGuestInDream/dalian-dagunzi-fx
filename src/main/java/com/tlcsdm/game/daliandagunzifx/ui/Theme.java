@@ -90,7 +90,7 @@ public final class Theme {
         }
         if (dark) {
             BACKGROUND.set(DesignTokens.TABLE_DARK);
-            PANEL.set(0f, 0f, 0f, 0.32f);
+            PANEL.set(0f, 0f, 0f, 0.30f);
             FOREGROUND.set(0.94f, 0.95f, 0.97f, 1f);
             FOREGROUND_DIM.set(0.72f, 0.76f, 0.82f, 1f);
             ACCENT.set(DesignTokens.GOLD);
