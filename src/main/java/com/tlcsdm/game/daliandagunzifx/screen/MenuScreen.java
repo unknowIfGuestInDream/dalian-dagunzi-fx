@@ -36,6 +36,7 @@ import com.tlcsdm.game.daliandagunzifx.config.AppConfig;
 import com.tlcsdm.game.daliandagunzifx.ui.Assets;
 import com.tlcsdm.game.daliandagunzifx.ui.BaseStageScreen;
 import com.tlcsdm.game.daliandagunzifx.ui.Dialogs;
+import com.tlcsdm.game.daliandagunzifx.ui.Theme;
 import com.tlcsdm.game.daliandagunzifx.ui.UiUtils;
 import com.tlcsdm.game.daliandagunzifx.utils.UpdateChecker;
 
@@ -63,8 +64,10 @@ public class MenuScreen extends BaseStageScreen {
         stage.addActor(root);
 
         Label title = new Label("大连打滚子", assets.getTitleStyle());
+        title.setColor(Theme.ACCENT);
         Label subtitle = new Label("Da Gunzi Card Game · v" + DaGunZiGame.APP_VERSION,
             assets.getLabelStyleSmall());
+        subtitle.setColor(Theme.FOREGROUND_DIM);
 
         TextButton difficultyBtn = new TextButton("", assets.getButtonStyle());
         difficultyBtn.setText("AI难度：" + cfg.getAiLevel().getDisplayName());
@@ -77,7 +80,7 @@ public class MenuScreen extends BaseStageScreen {
 
         TextButton trackerBtn = toggleButton("记牌器", cfg.isTrackerEnabled(),
             cfg::setTrackerEnabled);
-        TextButton themeBtn = toggleButton("深色主题", cfg.isDarkTheme(), cfg::setDarkTheme);
+        TextButton themeBtn = themeToggleButton(cfg);
         TextButton liveBangBtn = toggleButton("活棒子", cfg.isLiveBang(), cfg::setLiveBang);
         TextButton aggressiveBtn = toggleButton("激进AI", cfg.isAggressive(), cfg::setAggressive);
         TextButton updateBtn = toggleButton("启动检查更新", cfg.isCheckUpdateEnabled(),
@@ -123,6 +126,18 @@ public class MenuScreen extends BaseStageScreen {
         return btn;
     }
 
+    /**
+     * 深色主题开关：切换后通过基类统一入口套用新主题并整屏重建，使标题/副标题等桌面文字即时随主题变色。
+     */
+    private TextButton themeToggleButton(AppConfig cfg) {
+        TextButton btn = new TextButton(label("深色主题", cfg.isDarkTheme()), assets.getButtonStyle());
+        UiUtils.onClick(btn, () -> {
+            cfg.setDarkTheme(!cfg.isDarkTheme());
+            applyThemeChangeIfNeeded();
+        });
+        return btn;
+    }
+
     private String label(String name, boolean on) {
         return name + "：" + (on ? "开" : "关");
     }
@@ -163,6 +178,11 @@ public class MenuScreen extends BaseStageScreen {
     @Override
     public void resize(int width, int height) {
         super.resize(width, height);
+        build();
+    }
+
+    @Override
+    protected void rebuildForTheme() {
         build();
     }
 }

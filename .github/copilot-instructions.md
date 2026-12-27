@@ -101,8 +101,8 @@
 
 ## UI/UX 与动画设计规范
 
-- **设计 token 单一来源**：颜色/字号/间距/圆角集中管理（现状集中在 `Assets` 的颜色常量 `TABLE_LIGHT`/`HEART_COLOR`/`GOLD` 等与样式工厂 `getLabelStyle`/`getButtonStyle`）。禁止在 `CardActor`/`GameScreen` 内联散落硬编码颜色与魔法坐标（UI-02/UI-04），新增视觉元素一律从统一来源取值；规划的 `DesignTokens`/`Theme` 见审计 E 节。
-- **主题适配**：深/浅主题须同等质量。文字颜色不得恒为 `Color.WHITE`（浅色桌布下对比度差，UI-01）；前景/面板/强调色须随主题（`AppConfig.isDarkTheme()`）切换。
+- **设计 token 单一来源**：颜色/字号/间距/圆角集中管理。已落地 `ui/DesignTokens`（主题无关：间距 `SPACE_*`、字号 `FONT_*`、卡牌尺寸、花色 `HEART`/`SPADE` 与控件色 `GOLD`/`GOLD_BTN`/`DANGER` 等；`Assets.GOLD`/`HEART_COLOR` 等常量现委托于此）与 `ui/Theme`（主题相关，见下条）。禁止在 `CardActor`/`GameScreen` 内联散落硬编码颜色与魔法坐标（UI-02/UI-04），新增视觉元素一律从 `DesignTokens`/`Theme` 取值（见审计 E 节）。
+- **主题适配**：深/浅主题须同等质量。文字颜色不得恒为 `Color.WHITE`（浅色桌布下对比度差，UI-01）。已落地 `ui/Theme`：背景/面板/前景/次级前景/强调/状态色随主题切换（深色→亮字金色、浅色→深字深琥珀 + 加深面板），桌面浮动文字经 `Theme.FOREGROUND`/`ACCENT`/`STATUS` 取色；`BaseStageScreen` 在构造与 `show` 时 `Theme.refresh()` 按 `AppConfig.isDarkTheme()` 同步。新增主题相关色一律加到 `Theme` 并补 `ThemeTest`。
 - **自适应布局**：优先用 Scene2D `Table`/`Container` + 间距 token，替代绝对坐标与 `Math.min` 手动防重叠 hack，覆盖常见分辨率与高 DPI（UI-02）。
 - **字体/字形**：保留「程序化 Pixmap 纹理绘制花色 ♠♥♦♣★ + 增量 FreeType 中文字体」方案（规避缺字形显示方块）；文本标记禁用 emoji/非 BMP 字符（中文字体无字形会显示方块），状态文本用中文花色名（如「黑桃A」）。
 - **动画以完成事件驱动**：流程推进须由动画 `Action` 完成回调驱动，而非固定秒数 `schedule`（机器卡顿时会「动画未播完状态已切」，ANI-01）；`schedule` 仅用于纯展示停留（如 banner）。
