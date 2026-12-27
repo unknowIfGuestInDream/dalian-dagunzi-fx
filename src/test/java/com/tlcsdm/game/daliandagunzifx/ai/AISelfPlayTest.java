@@ -132,13 +132,17 @@ class AISelfPlayTest {
         System.out.printf("Hard 思考时间: 平均=%.2fms, P95=%.2fms, 最大=%.2fms（迭代上限=100）%n",
             avgMillis(hardNanos), percentileMillis(hardNanos, 95), maxMillis(hardNanos));
 
-        // 稳健断言（允许 5% 噪声）：更强 AI 作为抓分方应抓到不少于 Easy 的分数。
+        // 稳健断言（允许噪声）：更强 AI 作为抓分方应抓到不少于较弱 AI 的分数。
         // 这是 issue 第 5 节「三个难度必须有可测量的策略质量差异」的可回归守卫：
-        // 若未来改动使 Medium/Hard 的抓分能力劣于 Easy，将在此失败。
+        // 若未来改动使 Medium/Hard 的抓分能力劣化，将在此失败。
         assertTrue(sumMedium >= sumEasy * 0.95,
             "Medium 抓分方总分(" + sumMedium + ")不应明显低于 Easy(" + sumEasy + ")");
         assertTrue(sumHard >= sumEasy * 0.95,
             "Hard 抓分方总分(" + sumHard + ")不应明显低于 Easy(" + sumEasy + ")");
+        // Hard 的明显单张跟牌场景已改走 MediumAI（带记牌器），其抓分不应明显低于 Medium，
+        // 守卫「Hard 必须是最强」的核心要求（防止回退到仅用 EasyAI 启发式的旧实现）。
+        assertTrue(sumHard >= sumMedium * 0.9,
+            "Hard 抓分方总分(" + sumHard + ")不应明显低于 Medium(" + sumMedium + ")");
     }
 
     private static double avgMillis(List<Long> nanos) {

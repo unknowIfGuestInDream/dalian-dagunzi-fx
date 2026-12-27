@@ -131,41 +131,36 @@ public class HardAI implements AIStrategy {
             }
         }
 
-        // 跟牌时：对于明显的情况使用启发式策略，避免浪费 ISMCTS 时间
+        // 跟牌时：对于明显的情况（队友已赢、无分墩、管不上）用确定性启发式直接决策，
+        // 避免浪费 ISMCTS 时间。此处委托更强的 MediumAI（带记牌器的 boss/缺门/安全给分推断），
+        // 而非 EasyAI，以保证 Hard 在这些高频场景下的决策质量不低于 Medium。
         if (engine.getTrickCardsPlayed() > 0) {
             TrumpInfo trumpInfo = engine.getTrumpInfo();
             boolean partnerWinning = rolloutAI.isPartnerWinning(player, engine);
 
             if (partnerWinning) {
-                // 队友赢时，优先出非主牌（分牌或小牌），避免用主牌杀队友的牌
-                List<Card> nonTrumpValid = new ArrayList<>();
-                for (Card c : validCards) {
-                    if (!trumpInfo.isTrump(c)) nonTrumpValid.add(c);
-                }
-                if (!nonTrumpValid.isEmpty()) {
-                    return rolloutAI.playPointsForPartner(nonTrumpValid, trumpInfo);
-                }
-                return rolloutAI.playPointsForPartner(validCards, trumpInfo);
+                // 队友赢时，给分/保牌、避免用主牌杀队友，交由 MediumAI 的 tracker 感知逻辑处理
+                return fallbackAI.chooseCard(player, engine);
             }
 
             int trickPoints = rolloutAI.calculateCurrentTrickPoints(engine);
             boolean hasNonPointCard = validCards.stream()
                 .anyMatch(c -> c.getPoints() == 0 && !rolloutAI.isSpecialTrump(c, trumpInfo));
             if (trickPoints == 0 && hasNonPointCard) {
-                // 无分墩且有无分牌可出，不浪费高牌，出最小
-                return rolloutAI.playLow(validCards, trumpInfo);
+                // 无分墩且有无分牌可出，不浪费高牌
+                return fallbackAI.chooseCard(player, engine);
             }
 
             // 有分可争或手中只剩分牌，检查是否有能赢的非特殊主牌
             // 排除特殊主牌（2/王/主牌级）：这些牌价值极高，不应为中低分墩轻易打出，
-            // 如果只剩特殊主牌能赢，视为"无法赢墩"走playLow保护它们
+            // 如果只剩特殊主牌能赢，视为"无法赢墩"交由 MediumAI 出安全牌、保护它们
             int currentWinStrength = rolloutAI.getCurrentTrickWinnerStrength(engine);
             boolean canWin = validCards.stream().anyMatch(c ->
                 trumpInfo.getCardStrength(c) > currentWinStrength
                     && !rolloutAI.isSpecialTrump(c, trumpInfo));
             if (!canWin) {
-                // 无法赢墩，出最小的非分牌，避免给对方送分
-                return rolloutAI.playLow(validCards, trumpInfo);
+                // 无法用普通牌赢墩，交由 MediumAI 出最小/最安全的牌，避免给对方送分
+                return fallbackAI.chooseCard(player, engine);
             }
         }
 
