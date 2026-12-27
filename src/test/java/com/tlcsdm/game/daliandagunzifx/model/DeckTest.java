@@ -80,4 +80,40 @@ class DeckTest {
         }
         assertTrue(different, "Shuffled deck should differ from unshuffled deck");
     }
+
+    @Test
+    void testSeededShuffleIsReproducible() {
+        Deck deck1 = new Deck();
+        deck1.shuffle(new java.util.Random(12345L));
+        List<Card> order1 = deck1.deal(162);
+
+        Deck deck2 = new Deck();
+        deck2.shuffle(new java.util.Random(12345L));
+        List<Card> order2 = deck2.deal(162);
+
+        for (int i = 0; i < 162; i++) {
+            assertEquals(order1.get(i).getId(), order2.get(i).getId(),
+                "相同种子洗牌应得到完全一致的牌序");
+        }
+    }
+
+    @Test
+    void testDifferentSeedsGenerallyDiffer() {
+        Deck deck1 = new Deck();
+        deck1.shuffle(new java.util.Random(1L));
+        List<Card> order1 = deck1.deal(162);
+
+        Deck deck2 = new Deck();
+        deck2.shuffle(new java.util.Random(2L));
+        List<Card> order2 = deck2.deal(162);
+
+        boolean different = false;
+        for (int i = 0; i < 162; i++) {
+            if (order1.get(i).getId() != order2.get(i).getId()) {
+                different = true;
+                break;
+            }
+        }
+        assertTrue(different, "不同种子洗牌应得到不同牌序");
+    }
 }

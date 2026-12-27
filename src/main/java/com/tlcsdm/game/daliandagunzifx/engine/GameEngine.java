@@ -37,6 +37,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 
 public class GameEngine {
 
@@ -98,6 +99,16 @@ public class GameEngine {
     }
 
     public void startNewRound() {
+        startNewRound(new Random());
+    }
+
+    /**
+     * 使用指定随机源开始新一局，便于可复现的自对弈评估与性能回归（固定种子 → 固定发牌）。
+     * 除洗牌随机源外，其余逻辑与无参 {@link #startNewRound()} 完全一致。
+     *
+     * @param rng 洗牌随机源，不能为 {@code null}
+     */
+    public void startNewRound(Random rng) {
         roundNumber++;
         defenderPoints = 0;
         totalCardsPlayed = 0;
@@ -111,7 +122,7 @@ public class GameEngine {
         }
 
         Deck deck = new Deck();
-        deck.shuffle();
+        deck.shuffle(rng);
 
         // Deal 39 cards to each player
         for (int i = 0; i < 4; i++) {

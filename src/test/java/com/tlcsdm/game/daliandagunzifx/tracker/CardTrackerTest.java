@@ -51,6 +51,62 @@ class CardTrackerTest {
     }
 
     @Test
+    void testPlayedCardsTrackedPerPlayer() {
+        CardTracker tracker = new CardTracker();
+        Card c0 = new Card(Suit.HEART, Rank.ACE, 0);
+        Card c1 = new Card(Suit.SPADE, Rank.KING, 1);
+        Card c2 = new Card(Suit.CLUB, Rank.FIVE, 2);
+        tracker.cardPlayed(c0, 0);
+        tracker.cardPlayed(c1, 2);
+        tracker.cardPlayed(c2, 0);
+
+        // 玩家 0 出过两张，玩家 2 出过一张，玩家 1/3 没出过
+        assertEquals(2, tracker.getPlayedCountByPlayer(0));
+        assertEquals(0, tracker.getPlayedCountByPlayer(1));
+        assertEquals(1, tracker.getPlayedCountByPlayer(2));
+        assertEquals(0, tracker.getPlayedCountByPlayer(3));
+        assertTrue(tracker.getPlayedCardsByPlayer(0).contains(c0));
+        assertTrue(tracker.getPlayedCardsByPlayer(0).contains(c2));
+        assertFalse(tracker.getPlayedCardsByPlayer(0).contains(c1));
+        assertTrue(tracker.getPlayedCardsByPlayer(2).contains(c1));
+        // 全局已出牌集合仍包含全部三张（向后兼容）
+        assertEquals(3, tracker.getPlayedCards().size());
+    }
+
+    @Test
+    void testGetPlayedCardsByPlayerIsUnmodifiable() {
+        CardTracker tracker = new CardTracker();
+        tracker.cardPlayed(new Card(Suit.HEART, Rank.ACE, 0), 1);
+        assertThrows(UnsupportedOperationException.class,
+            () -> tracker.getPlayedCardsByPlayer(1).add(new Card(Suit.SPADE, Rank.TWO, 5)));
+        // 未知玩家返回空列表而非 null
+        assertTrue(tracker.getPlayedCardsByPlayer(9).isEmpty());
+    }
+
+    @Test
+    void testResetClearsPerPlayerPlayed() {
+        CardTracker tracker = new CardTracker();
+        tracker.cardPlayed(new Card(Suit.HEART, Rank.ACE, 0), 0);
+        tracker.cardPlayed(new Card(Suit.SPADE, Rank.KING, 1), 3);
+        tracker.reset();
+        assertEquals(0, tracker.getPlayedCountByPlayer(0));
+        assertEquals(0, tracker.getPlayedCountByPlayer(3));
+        assertTrue(tracker.getPlayedCardsByPlayer(0).isEmpty());
+    }
+
+    @Test
+    void testDuplicateCardPlayedDoesNotInflatePerPlayerHistory() {
+        CardTracker tracker = new CardTracker();
+        Card card = new Card(Suit.HEART, Rank.ACE, 0);
+        tracker.cardPlayed(card, 1);
+        // 重复通知同一张牌：全局集合去重，按玩家历史也应去重保持一致
+        tracker.cardPlayed(card, 1);
+        assertEquals(1, tracker.getPlayedCards().size());
+        assertEquals(1, tracker.getPlayedCountByPlayer(1),
+            "重复的已出牌通知不应使按玩家历史膨胀");
+    }
+
+    @Test
     void testVoidSuit() {
         CardTracker tracker = new CardTracker();
         assertFalse(tracker.isVoid(1, Suit.DIAMOND));

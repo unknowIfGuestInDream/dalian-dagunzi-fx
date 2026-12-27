@@ -29,6 +29,7 @@ package com.tlcsdm.game.daliandagunzifx.model;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Random;
 
 public class Deck {
 
@@ -64,6 +65,16 @@ public class Deck {
 
     public void shuffle() {
         Collections.shuffle(cards);
+        dealIndex = 0;
+    }
+
+    /**
+     * 使用指定随机源洗牌，便于可复现的自对弈与测试（固定种子 → 固定牌局）。
+     *
+     * @param rng 随机源，不能为 {@code null}
+     */
+    public void shuffle(Random rng) {
+        Collections.shuffle(cards, rng);
         dealIndex = 0;
     }
 

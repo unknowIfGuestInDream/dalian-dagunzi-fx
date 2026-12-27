@@ -37,7 +37,6 @@ import com.tlcsdm.game.daliandagunzifx.model.Suit;
 import com.tlcsdm.game.daliandagunzifx.tracker.CardTracker;
 
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 
 public class HardAI implements AIStrategy {
 
@@ -52,11 +51,60 @@ public class HardAI implements AIStrategy {
     private static final double WIN_THRESHOLD_BONUS = 10000.0;
     /** ISMCTS UCB1 探索常数 C（越大越倾向于探索未访问节点） */
     private static final double UCB_CONSTANT = Math.sqrt(2.0);
+    /**
+     * ISMCTS 默认迭代预算上限。搜索以「迭代数」为主控、墙钟 {@link #TIME_LIMIT_MS} 为兜底，
+     * 两者任一到达即停。默认值较大以在生产环境下由墙钟主导（行为≈原实现），
+     * 测试/自对弈通过构造器传入较小迭代数即可获得可复现、可回归的搜索。
+     */
+    private static final int DEFAULT_MAX_ITERATIONS = 20000;
+
+    /** 搜索随机源（可注入种子以复现）。 */
+    private final Random rng;
+    /** ISMCTS 单次决策迭代数上限（主控预算）。 */
+    private final int maxIterations;
+    /**
+     * 是否启用墙钟时间上限。默认构造器（生产）为 true（墙钟 + 迭代双上限）；带种子构造器
+     * （可复现模式）为 false，搜索严格跑满迭代预算、不受墙钟截断，保证固定种子的决策在任何
+     * 机器上完全一致（修复「墙钟提前截断破坏可复现」）。
+     */
+    private final boolean timeBounded;
+    /** 最近一次 ISMCTS 搜索实际完成的迭代数（可观测，便于基准/回归）。 */
+    private int lastSearchIterations;
+    /** 最近一次 ISMCTS 搜索中被捕获的模拟异常计数（不再静默吞掉，便于观测，AI-09）。 */
+    private int lastSearchExceptions;
 
     public HardAI(CardTracker cardTracker) {
+        this(cardTracker, DEFAULT_MAX_ITERATIONS, new Random(), true);
+    }
+
+    /**
+     * 以固定种子与迭代上限构造，便于可复现的自对弈评估、性能回归与单元测试。
+     *
+     * @param cardTracker   记牌器
+     * @param maxIterations ISMCTS 单次决策迭代上限（&gt;0）
+     * @param seed          搜索随机种子
+     */
+    public HardAI(CardTracker cardTracker, int maxIterations, long seed) {
+        this(cardTracker, maxIterations, new Random(seed), false);
+    }
+
+    private HardAI(CardTracker cardTracker, int maxIterations, Random rng, boolean timeBounded) {
         this.cardTracker = cardTracker;
         this.rolloutAI = new EasyAI();
         this.fallbackAI = new MediumAI(cardTracker);
+        this.maxIterations = Math.max(1, maxIterations);
+        this.rng = rng;
+        this.timeBounded = timeBounded;
+    }
+
+    /** 最近一次 ISMCTS 搜索实际完成的迭代数（无搜索发生时为 0）。 */
+    public int getLastSearchIterations() {
+        return lastSearchIterations;
+    }
+
+    /** 最近一次 ISMCTS 搜索中捕获的模拟异常计数（用于观测搜索健壮性，AI-09）。 */
+    public int getLastSearchExceptions() {
+        return lastSearchExceptions;
     }
 
     @Override
@@ -77,6 +125,9 @@ public class HardAI implements AIStrategy {
 
     @Override
     public Card chooseCard(Player player, GameEngine engine) {
+        // 每次决策开始即清零搜索指标，避免 getter 在未触发搜索的决策上返回上一次的陈旧值
+        lastSearchIterations = 0;
+        lastSearchExceptions = 0;
         List<Card> validCards = rolloutAI.getValidCards(player, engine);
         if (validCards.size() <= 1) {
             return validCards.get(0);
@@ -90,41 +141,36 @@ public class HardAI implements AIStrategy {
             }
         }
 
-        // 跟牌时：对于明显的情况使用启发式策略，避免浪费 ISMCTS 时间
+        // 跟牌时：对于明显的情况（队友已赢、无分墩、管不上）用确定性启发式直接决策，
+        // 避免浪费 ISMCTS 时间。此处委托更强的 MediumAI（带记牌器的 boss/缺门/安全给分推断），
+        // 而非 EasyAI，以保证 Hard 在这些高频场景下的决策质量不低于 Medium。
         if (engine.getTrickCardsPlayed() > 0) {
             TrumpInfo trumpInfo = engine.getTrumpInfo();
             boolean partnerWinning = rolloutAI.isPartnerWinning(player, engine);
 
             if (partnerWinning) {
-                // 队友赢时，优先出非主牌（分牌或小牌），避免用主牌杀队友的牌
-                List<Card> nonTrumpValid = new ArrayList<>();
-                for (Card c : validCards) {
-                    if (!trumpInfo.isTrump(c)) nonTrumpValid.add(c);
-                }
-                if (!nonTrumpValid.isEmpty()) {
-                    return rolloutAI.playPointsForPartner(nonTrumpValid, trumpInfo);
-                }
-                return rolloutAI.playPointsForPartner(validCards, trumpInfo);
+                // 队友赢时，给分/保牌、避免用主牌杀队友，交由 MediumAI 的 tracker 感知逻辑处理
+                return fallbackAI.chooseCard(player, engine);
             }
 
             int trickPoints = rolloutAI.calculateCurrentTrickPoints(engine);
             boolean hasNonPointCard = validCards.stream()
                 .anyMatch(c -> c.getPoints() == 0 && !rolloutAI.isSpecialTrump(c, trumpInfo));
             if (trickPoints == 0 && hasNonPointCard) {
-                // 无分墩且有无分牌可出，不浪费高牌，出最小
-                return rolloutAI.playLow(validCards, trumpInfo);
+                // 无分墩且有无分牌可出，不浪费高牌
+                return fallbackAI.chooseCard(player, engine);
             }
 
             // 有分可争或手中只剩分牌，检查是否有能赢的非特殊主牌
             // 排除特殊主牌（2/王/主牌级）：这些牌价值极高，不应为中低分墩轻易打出，
-            // 如果只剩特殊主牌能赢，视为"无法赢墩"走playLow保护它们
+            // 如果只剩特殊主牌能赢，视为"无法赢墩"交由 MediumAI 出安全牌、保护它们
             int currentWinStrength = rolloutAI.getCurrentTrickWinnerStrength(engine);
             boolean canWin = validCards.stream().anyMatch(c ->
                 trumpInfo.getCardStrength(c) > currentWinStrength
                     && !rolloutAI.isSpecialTrump(c, trumpInfo));
             if (!canWin) {
-                // 无法赢墩，出最小的非分牌，避免给对方送分
-                return rolloutAI.playLow(validCards, trumpInfo);
+                // 无法用普通牌赢墩，交由 MediumAI 出最小/最安全的牌，避免给对方送分
+                return fallbackAI.chooseCard(player, engine);
             }
         }
 
@@ -139,6 +185,9 @@ public class HardAI implements AIStrategy {
 
     @Override
     public List<Card> chooseCards(Player player, GameEngine engine) {
+        // 每次决策开始即清零搜索指标，避免 getter 在未触发搜索的决策上返回陈旧值
+        lastSearchIterations = 0;
+        lastSearchExceptions = 0;
         PlayType trickType = engine.getCurrentTrickPlayType();
         if (trickType == null) {
             // 领出时考虑主动出对子(棒子)或滚子
@@ -243,7 +292,13 @@ public class HardAI implements AIStrategy {
 
         long startTime = System.currentTimeMillis();
 
-        while (System.currentTimeMillis() - startTime < TIME_LIMIT_MS) {
+        // 预算：以迭代尝试数 attempts 为循环上限；可复现模式（timeBounded=false）不受墙钟影响，
+        // 严格跑满预算 → 固定种子的决策与机器速度/负载无关；生产默认模式再叠加墙钟兜底。
+        // lastSearchIterations 只统计「完整走完 rollout 并回传」的迭代，失败/异常迭代不计入。
+        int attempts = 0;
+        while (attempts < maxIterations
+               && (!timeBounded || System.currentTimeMillis() - startTime < TIME_LIMIT_MS)) {
+            attempts++;
             // 1. 采样一个与公开信息相容的确定化（随机分配未知手牌）
             GameEngine state = createDeterminization(player, engine);
 
@@ -261,7 +316,7 @@ public class HardAI implements AIStrategy {
             List<List<Card>> untried = node.getUntriedMoves(validMoves);
             ISMCTSNode selected;
             if (!untried.isEmpty()) {
-                List<Card> move = untried.get(ThreadLocalRandom.current().nextInt(untried.size()));
+                List<Card> move = untried.get(rng.nextInt(untried.size()));
                 selected = node.addChild(move);
             } else {
                 selected = node.ucbSelect(validMoves);
@@ -273,6 +328,7 @@ public class HardAI implements AIStrategy {
             try {
                 state.playCards(aiIndex, selected.action);
             } catch (Exception e) {
+                lastSearchExceptions++;
                 continue;
             }
 
@@ -288,6 +344,8 @@ public class HardAI implements AIStrategy {
             for (ISMCTSNode n : path) {
                 n.update(reward);
             }
+            // 仅在一次迭代完整完成（走完 rollout 并回传）后才计入完成迭代数
+            lastSearchIterations++;
         }
 
         // 以访问次数最多的子节点作为最终决策（健壮策略）
@@ -325,12 +383,13 @@ public class HardAI implements AIStrategy {
             List<List<Card>> untried = node.getUntriedMoves(validMoves);
             if (!untried.isEmpty()) {
                 // 展开：随机选一个未尝试动作，加入树并停止向下展开
-                List<Card> move = untried.get(ThreadLocalRandom.current().nextInt(untried.size()));
+                List<Card> move = untried.get(rng.nextInt(untried.size()));
                 ISMCTSNode child = node.addChild(move);
                 path.add(child);
                 try {
                     state.playCards(aiIndex, move);
                 } catch (Exception ignored) {
+                    lastSearchExceptions++;
                 }
                 break;
             } else {
@@ -342,6 +401,7 @@ public class HardAI implements AIStrategy {
                 try {
                     state.playCards(aiIndex, selected.action);
                 } catch (Exception e) {
+                    lastSearchExceptions++;
                     break;
                 }
                 node = selected;
@@ -366,10 +426,10 @@ public class HardAI implements AIStrategy {
                 continue;
             }
             if (state.getCurrentPlayerIndex() == aiIndex) break;
-            // 其他玩家用 rollout AI 出牌
+            // 其他玩家用更强的 MediumAI（记牌器感知）rollout 策略推进，提升搜索质量（AI-04）
             int cur = state.getCurrentPlayerIndex();
             try {
-                List<Card> play = rolloutAI.chooseCards(state.getPlayers()[cur], state);
+                List<Card> play = fallbackAI.chooseCards(state.getPlayers()[cur], state);
                 state.playCards(cur, play);
             } catch (Exception e) {
                 break;
@@ -437,7 +497,7 @@ public class HardAI implements AIStrategy {
         }
 
         // Shuffle unknown cards for random redistribution
-        Collections.shuffle(unknownCards);
+        Collections.shuffle(unknownCards, rng);
 
         // Distribute to opponents respecting void suit constraints
         TrumpInfo trumpInfo = engine.getTrumpInfo();
@@ -478,10 +538,10 @@ public class HardAI implements AIStrategy {
     }
 
     private double simulateToEnd(GameEngine sim, int aiIndex) {
-        int maxIterations = MAX_SIMULATION_ITERATIONS;
+        int maxSteps = MAX_SIMULATION_ITERATIONS;
         int iter = 0;
 
-        while (sim.getPhase() == GamePhase.PLAYING && iter++ < maxIterations) {
+        while (sim.getPhase() == GamePhase.PLAYING && iter++ < maxSteps) {
             if (sim.getTrickCardsPlayed() == 4) {
                 sim.evaluateTrick();
                 if (sim.isRoundOver()) break;
@@ -492,9 +552,11 @@ public class HardAI implements AIStrategy {
             Player currentPlayer = sim.getPlayers()[currentIndex];
 
             try {
-                List<Card> play = rolloutAI.chooseCards(currentPlayer, sim);
+                // rollout 用更强的 MediumAI（记牌器感知）策略，降低估值方差、提升搜索质量（AI-04）
+                List<Card> play = fallbackAI.chooseCards(currentPlayer, sim);
                 sim.playCards(currentIndex, play);
             } catch (Exception e) {
+                lastSearchExceptions++;
                 break;
             }
         }
@@ -504,6 +566,7 @@ public class HardAI implements AIStrategy {
             try {
                 sim.evaluateTrick();
             } catch (Exception ignored) {
+                lastSearchExceptions++;
             }
         }
 
@@ -574,7 +637,7 @@ public class HardAI implements AIStrategy {
 
         // Limit candidates to avoid combinatorial explosion
         if (candidates.size() > MAX_CANDIDATES) {
-            Collections.shuffle(candidates);
+            Collections.shuffle(candidates, rng);
             candidates = new ArrayList<>(candidates.subList(0, MAX_CANDIDATES));
         }
 
