@@ -89,6 +89,27 @@ class AISelfPlayTest {
     }
 
     @Test
+    void testSameDifficultyAcrossSeatsAndTeamsIsConsistentAndReproducible() {
+        // 覆盖「同难度 AI 的不同座位与队伍组合」（issue 第 7 节）：每档难度各四人，
+        // 让庄家轮转到全部 4 个座位（庄家属 0/1 两队各 2 次），校验每种组合都能正常完赛、
+        // 无非法出牌，且固定种子完全可复现（与座位/队伍无关的公平性与确定性）。
+        for (AILevel level : AILevel.values()) {
+            AILevel[] seats = {level, level, level, level};
+            for (int dealer = 0; dealer < 4; dealer++) {
+                long seed = 31000L + dealer;
+                RoundOutcome a = AISelfPlayHarness.playRound(seats, seed, true, dealer, 60);
+                RoundOutcome b = AISelfPlayHarness.playRound(seats, seed, true, dealer, 60);
+                assertEquals(0, a.invalidPlays(),
+                    "同难度 " + level + " 庄家座位 " + dealer + " 不应有非法出牌");
+                assertTrue(a.tricks() >= 13 && a.tricks() <= 39);
+                assertEquals(a.defenderPoints(), b.defenderPoints(),
+                    "同难度 " + level + " 座位 " + dealer + " 固定种子应可复现");
+                assertEquals(a.winningTeam(), b.winningTeam());
+            }
+        }
+    }
+
+    @Test
     void testStrongerDefendersAreMeasurablyBetter() {
         // 配对比较：同一副牌、team0 = EasyAI 坐庄跑分，仅替换 team1(抓分方)的难度。
         // 控制发牌后隔离「抓分」技能，方差远低于胜负二元统计，是「可测量难度差异」的稳健指标。
@@ -132,13 +153,14 @@ class AISelfPlayTest {
         System.out.printf("Hard 思考时间: 平均=%.2fms, P95=%.2fms, 最大=%.2fms（迭代上限=100）%n",
             avgMillis(hardNanos), percentileMillis(hardNanos, 95), maxMillis(hardNanos));
 
-        // 稳健断言（允许噪声）：更强 AI 作为抓分方应抓到不少于较弱 AI 的分数。
-        // 这是 issue 第 5 节「三个难度必须有可测量的策略质量差异」的可回归守卫：
-        // 若未来改动使 Medium/Hard 的抓分能力劣化，将在此失败。
-        assertTrue(sumMedium >= sumEasy * 0.95,
-            "Medium 抓分方总分(" + sumMedium + ")不应明显低于 Easy(" + sumEasy + ")");
-        assertTrue(sumHard >= sumEasy * 0.95,
-            "Hard 抓分方总分(" + sumHard + ")不应明显低于 Easy(" + sumEasy + ")");
+        // 可测量的策略质量差异（issue 第 5 节）：在相同发牌下，Medium/Hard 作为抓分方必须
+        // 显著多抓分（而非与 Easy 持平）。实测约多 13 分/局（9%+），此处要求至少多抓 3 分/局，
+        // 既留足噪声裕度，又能在「难度趋同/更强档劣化」时失败——这正是评审指出的「允许得分相同」缺陷修复。
+        long measurableMargin = n * 3L;
+        assertTrue(sumMedium >= sumEasy + measurableMargin,
+            "Medium 抓分方总分(" + sumMedium + ")应显著高于 Easy(" + sumEasy + ")，差距≥" + measurableMargin);
+        assertTrue(sumHard >= sumEasy + measurableMargin,
+            "Hard 抓分方总分(" + sumHard + ")应显著高于 Easy(" + sumEasy + ")，差距≥" + measurableMargin);
         // Hard 的明显单张跟牌场景已改走 MediumAI（带记牌器），其抓分不应明显低于 Medium，
         // 守卫「Hard 必须是最强」的核心要求（防止回退到仅用 EasyAI 启发式的旧实现）。
         assertTrue(sumHard >= sumMedium * 0.9,

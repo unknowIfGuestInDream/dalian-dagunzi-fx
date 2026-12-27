@@ -34,6 +34,7 @@ import com.tlcsdm.game.daliandagunzifx.model.Suit;
 import com.tlcsdm.game.daliandagunzifx.tracker.CardTracker;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
@@ -66,35 +67,53 @@ class HardAISearchTest {
     }
 
     @Test
-    void testSeededHardAIDecisionIsReproducible() {
-        GameEngine engine = seededReadyEngine(13579L);
-        Player current = engine.getPlayers()[engine.getCurrentPlayerIndex()];
+    void testSeededSearchIsReproducibleAndExercised() {
+        // 驱动两整局（各用全新但同种子/同预算的 HardAI 走四座），比较逐步出牌序列是否完全一致。
+        // 可复现模式下搜索严格跑满迭代预算、不受墙钟影响，故与机器速度无关。
+        // 同时累计整局实际完成的搜索迭代数，确保确实进入了 ISMCTS（而非全走启发式短路）。
+        GamePlayLog log1 = playSeededGame(new HardAI(new CardTracker(), 60, 2026L), 13579L);
+        GamePlayLog log2 = playSeededGame(new HardAI(new CardTracker(), 60, 2026L), 13579L);
 
-        // chooseCards 不修改引擎（见 HardAITest.testHardAIDoesNotModifyOriginalEngine），
-        // 故两个同种子、同预算的 HardAI 在同一引擎状态下必然做出一致决策。
-        // 预算取较小值，确保「迭代数」而非墙钟成为绑定约束，结果与机器速度无关。
-        HardAI a = new HardAI(new CardTracker(), 60, 2026L);
-        HardAI b = new HardAI(new CardTracker(), 60, 2026L);
-
-        List<Card> ra = a.chooseCards(current, engine);
-        List<Card> rb = b.chooseCards(current, engine);
-
-        assertEquals(ra, rb, "相同种子 + 相同迭代预算应得到完全一致的决策");
-        assertEquals(a.getLastSearchIterations(), b.getLastSearchIterations(),
-            "相同种子应得到相同的搜索迭代数");
+        assertEquals(log1.plays, log2.plays, "相同种子 + 相同迭代预算：整局出牌序列应完全一致");
+        assertTrue(log1.totalSearchIterations > 0,
+            "整局中应真正触发 ISMCTS 搜索（累计完成迭代数>0），而非全部走启发式短路");
+        assertEquals(log1.totalSearchIterations, log2.totalSearchIterations,
+            "相同种子应得到相同的累计搜索迭代数");
     }
 
     @Test
     void testSearchRespectsIterationBudget() {
         int budget = 40;
         HardAI ai = new HardAI(new CardTracker(), budget, 24680L);
+        GamePlayLog log = playSeededGame(ai, 97531L, budget);
+
+        assertTrue(log.roundCompleted, "对局应正常完赛");
+        assertTrue(log.maxSearchIterations > 0, "整局中应至少触发一次 ISMCTS 搜索（迭代数>0）");
+        assertTrue(log.maxSearchIterations <= budget,
+            "单次搜索完成迭代数应受预算约束: " + log.maxSearchIterations + " > " + budget);
+    }
+
+    /** 一整局自对弈的出牌记录与搜索统计。 */
+    private static final class GamePlayLog {
+        final List<List<Card>> plays = new ArrayList<>();
+        long totalSearchIterations;
+        int maxSearchIterations;
+        boolean roundCompleted;
+    }
+
+    private GamePlayLog playSeededGame(HardAI ai, long seed) {
+        return playSeededGame(ai, seed, Integer.MAX_VALUE);
+    }
+
+    /**
+     * 用同一个 HardAI 驱动一整局（四座皆由其决策），记录逐步出牌与搜索迭代统计。
+     * 每次决策后校验完成迭代数不超过 {@code budget}。
+     */
+    private GamePlayLog playSeededGame(HardAI ai, long seed, int budget) {
         CardTracker tracker = ai.getCardTracker();
+        GameEngine engine = seededReadyEngine(seed);
+        GamePlayLog log = new GamePlayLog();
 
-        GameEngine engine = seededReadyEngine(97531L);
-        int maxIterationsSeen = 0;
-
-        // 用同一个 HardAI 驱动一整局（四座皆由其决策），逐步出牌并更新共享记牌器，
-        // 保证触发 ISMCTS，并在每次决策后校验迭代数不超预算。
         int guard = 0;
         while (!engine.isRoundOver() && guard++ < 2000) {
             if (engine.getTrickCardsPlayed() == 4) {
@@ -104,10 +123,12 @@ class HardAISearchTest {
             int seat = engine.getCurrentPlayerIndex();
             Player p = engine.getPlayers()[seat];
             List<Card> play = ai.chooseCards(p, engine);
-            maxIterationsSeen = Math.max(maxIterationsSeen, ai.getLastSearchIterations());
-            assertTrue(ai.getLastSearchIterations() <= budget,
-                "搜索迭代数不应超过预算: " + ai.getLastSearchIterations() + " > " + budget);
+            int iters = ai.getLastSearchIterations();
+            assertTrue(iters <= budget, "完成迭代数不应超过预算: " + iters + " > " + budget);
             assertTrue(ai.getLastSearchExceptions() >= 0);
+            log.totalSearchIterations += iters;
+            log.maxSearchIterations = Math.max(log.maxSearchIterations, iters);
+            log.plays.add(List.copyOf(play));
 
             markVoidIfNeeded(tracker, engine, seat, play);
             engine.playCards(seat, play);
@@ -115,10 +136,8 @@ class HardAISearchTest {
                 tracker.cardPlayed(c, seat);
             }
         }
-
-        assertTrue(engine.isRoundOver(), "对局应正常完赛");
-        assertTrue(maxIterationsSeen > 0, "整局中应至少触发一次 ISMCTS 搜索（迭代数>0）");
-        assertTrue(maxIterationsSeen <= budget, "最大迭代数应受预算约束");
+        log.roundCompleted = engine.isRoundOver();
+        return log;
     }
 
     private void markVoidIfNeeded(CardTracker tracker, GameEngine engine, int seat, List<Card> cards) {

@@ -75,7 +75,8 @@ public final class AISelfPlayHarness {
      * @param trumpSuit           主牌花色（可能为 {@code null}，表示无花色主，仅理论）
      * @param tricks              完成的墩数
      * @param invalidPlays        AI 返回非法出牌而被兜底替换的次数（期望为 0）
-     * @param decisionNanosBySeat 每座位各次决策耗时（纳秒）列表，用于聚合平均/分位思考时间
+     * @param decisionNanosBySeat 每座位各次策略决策耗时（纳秒）列表，涵盖叫主/埋底/出牌全部决策，
+     *                            用于聚合平均/分位思考时间
      */
     public record RoundOutcome(int winningTeam, boolean declarerWins, int defenderPoints,
                                int dealerIndex, Suit trumpSuit, int tricks, int invalidPlays,
@@ -126,24 +127,30 @@ public final class AISelfPlayHarness {
 
         engine.startNewRound(new Random(seed));
 
+        // 决策耗时按座位收集（涵盖叫主/埋底/出牌所有策略决策，便于统计平均/P95 思考时间）
+        List<List<Long>> decisionNanos = new ArrayList<>(4);
+        for (int i = 0; i < 4; i++) {
+            decisionNanos.add(new ArrayList<>());
+        }
+
         // 叫主：庄家按策略选主，无合适花色则兜底选手中最多的花色
         Player dealer = players[dealerIndex];
         Rank trumpRank = engine.getTeamLevels()[dealer.getTeam()];
+        long trumpT0 = System.nanoTime();
         Suit trumpSuit = strategies[dealerIndex].chooseTrumpSuit(dealer, trumpRank, 1);
+        decisionNanos.get(dealerIndex).add(System.nanoTime() - trumpT0);
         if (trumpSuit == null) {
             trumpSuit = mostCommonSuit(dealer);
         }
         engine.declareTrump(dealerIndex, trumpSuit);
 
         // 埋底：庄家从 45 张（39+6 底牌）中埋 6 张
+        long kittyT0 = System.nanoTime();
         List<Card> kitty = strategies[dealerIndex].chooseKittyCards(dealer, engine.getKitty(),
             engine.getTrumpInfo());
+        decisionNanos.get(dealerIndex).add(System.nanoTime() - kittyT0);
         engine.setKitty(kitty);
 
-        List<List<Long>> decisionNanos = new ArrayList<>(4);
-        for (int i = 0; i < 4; i++) {
-            decisionNanos.add(new ArrayList<>());
-        }
         int tricks = 0;
         int invalidPlays = 0;
 

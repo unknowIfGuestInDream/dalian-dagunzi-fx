@@ -62,13 +62,19 @@ public class HardAI implements AIStrategy {
     private final Random rng;
     /** ISMCTS 单次决策迭代数上限（主控预算）。 */
     private final int maxIterations;
+    /**
+     * 是否启用墙钟时间上限。默认构造器（生产）为 true（墙钟 + 迭代双上限）；带种子构造器
+     * （可复现模式）为 false，搜索严格跑满迭代预算、不受墙钟截断，保证固定种子的决策在任何
+     * 机器上完全一致（修复「墙钟提前截断破坏可复现」）。
+     */
+    private final boolean timeBounded;
     /** 最近一次 ISMCTS 搜索实际完成的迭代数（可观测，便于基准/回归）。 */
     private int lastSearchIterations;
     /** 最近一次 ISMCTS 搜索中被捕获的模拟异常计数（不再静默吞掉，便于观测，AI-09）。 */
     private int lastSearchExceptions;
 
     public HardAI(CardTracker cardTracker) {
-        this(cardTracker, DEFAULT_MAX_ITERATIONS, new Random());
+        this(cardTracker, DEFAULT_MAX_ITERATIONS, new Random(), true);
     }
 
     /**
@@ -79,15 +85,16 @@ public class HardAI implements AIStrategy {
      * @param seed          搜索随机种子
      */
     public HardAI(CardTracker cardTracker, int maxIterations, long seed) {
-        this(cardTracker, maxIterations, new Random(seed));
+        this(cardTracker, maxIterations, new Random(seed), false);
     }
 
-    private HardAI(CardTracker cardTracker, int maxIterations, Random rng) {
+    private HardAI(CardTracker cardTracker, int maxIterations, Random rng, boolean timeBounded) {
         this.cardTracker = cardTracker;
         this.rolloutAI = new EasyAI();
         this.fallbackAI = new MediumAI(cardTracker);
         this.maxIterations = Math.max(1, maxIterations);
         this.rng = rng;
+        this.timeBounded = timeBounded;
     }
 
     /** 最近一次 ISMCTS 搜索实际完成的迭代数（无搜索发生时为 0）。 */
@@ -118,6 +125,9 @@ public class HardAI implements AIStrategy {
 
     @Override
     public Card chooseCard(Player player, GameEngine engine) {
+        // 每次决策开始即清零搜索指标，避免 getter 在未触发搜索的决策上返回上一次的陈旧值
+        lastSearchIterations = 0;
+        lastSearchExceptions = 0;
         List<Card> validCards = rolloutAI.getValidCards(player, engine);
         if (validCards.size() <= 1) {
             return validCards.get(0);
@@ -175,6 +185,9 @@ public class HardAI implements AIStrategy {
 
     @Override
     public List<Card> chooseCards(Player player, GameEngine engine) {
+        // 每次决策开始即清零搜索指标，避免 getter 在未触发搜索的决策上返回陈旧值
+        lastSearchIterations = 0;
+        lastSearchExceptions = 0;
         PlayType trickType = engine.getCurrentTrickPlayType();
         if (trickType == null) {
             // 领出时考虑主动出对子(棒子)或滚子
@@ -278,14 +291,14 @@ public class HardAI implements AIStrategy {
         int aiIndex = player.getId();
 
         long startTime = System.currentTimeMillis();
-        lastSearchIterations = 0;
-        lastSearchExceptions = 0;
 
-        // 以「迭代数」为主控预算、墙钟 TIME_LIMIT_MS 为兜底：任一到达即停。
-        // 固定迭代数 + 注入种子可使搜索完全可复现，便于自对弈评估与性能回归。
-        while (lastSearchIterations < maxIterations
-               && System.currentTimeMillis() - startTime < TIME_LIMIT_MS) {
-            lastSearchIterations++;
+        // 预算：以迭代尝试数 attempts 为循环上限；可复现模式（timeBounded=false）不受墙钟影响，
+        // 严格跑满预算 → 固定种子的决策与机器速度/负载无关；生产默认模式再叠加墙钟兜底。
+        // lastSearchIterations 只统计「完整走完 rollout 并回传」的迭代，失败/异常迭代不计入。
+        int attempts = 0;
+        while (attempts < maxIterations
+               && (!timeBounded || System.currentTimeMillis() - startTime < TIME_LIMIT_MS)) {
+            attempts++;
             // 1. 采样一个与公开信息相容的确定化（随机分配未知手牌）
             GameEngine state = createDeterminization(player, engine);
 
@@ -331,6 +344,8 @@ public class HardAI implements AIStrategy {
             for (ISMCTSNode n : path) {
                 n.update(reward);
             }
+            // 仅在一次迭代完整完成（走完 rollout 并回传）后才计入完成迭代数
+            lastSearchIterations++;
         }
 
         // 以访问次数最多的子节点作为最终决策（健壮策略）

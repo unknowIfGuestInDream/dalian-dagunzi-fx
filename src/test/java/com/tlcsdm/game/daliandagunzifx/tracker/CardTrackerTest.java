@@ -95,6 +95,18 @@ class CardTrackerTest {
     }
 
     @Test
+    void testDuplicateCardPlayedDoesNotInflatePerPlayerHistory() {
+        CardTracker tracker = new CardTracker();
+        Card card = new Card(Suit.HEART, Rank.ACE, 0);
+        tracker.cardPlayed(card, 1);
+        // 重复通知同一张牌：全局集合去重，按玩家历史也应去重保持一致
+        tracker.cardPlayed(card, 1);
+        assertEquals(1, tracker.getPlayedCards().size());
+        assertEquals(1, tracker.getPlayedCountByPlayer(1),
+            "重复的已出牌通知不应使按玩家历史膨胀");
+    }
+
+    @Test
     void testVoidSuit() {
         CardTracker tracker = new CardTracker();
         assertFalse(tracker.isVoid(1, Suit.DIAMOND));
