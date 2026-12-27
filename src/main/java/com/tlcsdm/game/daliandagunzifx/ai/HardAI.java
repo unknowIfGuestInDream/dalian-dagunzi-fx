@@ -426,10 +426,10 @@ public class HardAI implements AIStrategy {
                 continue;
             }
             if (state.getCurrentPlayerIndex() == aiIndex) break;
-            // 其他玩家用 rollout AI 出牌
+            // 其他玩家用更强的 MediumAI（记牌器感知）rollout 策略推进，提升搜索质量（AI-04）
             int cur = state.getCurrentPlayerIndex();
             try {
-                List<Card> play = rolloutAI.chooseCards(state.getPlayers()[cur], state);
+                List<Card> play = fallbackAI.chooseCards(state.getPlayers()[cur], state);
                 state.playCards(cur, play);
             } catch (Exception e) {
                 break;
@@ -552,7 +552,8 @@ public class HardAI implements AIStrategy {
             Player currentPlayer = sim.getPlayers()[currentIndex];
 
             try {
-                List<Card> play = rolloutAI.chooseCards(currentPlayer, sim);
+                // rollout 用更强的 MediumAI（记牌器感知）策略，降低估值方差、提升搜索质量（AI-04）
+                List<Card> play = fallbackAI.chooseCards(currentPlayer, sim);
                 sim.playCards(currentIndex, play);
             } catch (Exception e) {
                 lastSearchExceptions++;

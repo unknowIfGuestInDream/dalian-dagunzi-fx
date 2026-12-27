@@ -153,18 +153,16 @@ class AISelfPlayTest {
         System.out.printf("Hard 思考时间: 平均=%.2fms, P95=%.2fms, 最大=%.2fms（迭代上限=100）%n",
             avgMillis(hardNanos), percentileMillis(hardNanos, 95), maxMillis(hardNanos));
 
-        // 可测量的策略质量差异（issue 第 5 节）：在相同发牌下，Medium/Hard 作为抓分方必须
-        // 显著多抓分（而非与 Easy 持平）。实测约多 13 分/局（9%+），此处要求至少多抓 3 分/局，
-        // 既留足噪声裕度，又能在「难度趋同/更强档劣化」时失败——这正是评审指出的「允许得分相同」缺陷修复。
+        // 三档均可测量区分（issue 第 5 节）：相同发牌下抓分方得分应满足 Hard > Medium > Easy，
+        // 每级至少多抓约 3 分/局（实测 Easy≈143、Medium≈156、Hard≈165，级差约 9~13 分/局），
+        // 既留足噪声裕度，又能在「任一档与相邻档趋同/劣化」时失败——修复评审指出的「允许得分相同」缺陷。
         long measurableMargin = n * 3L;
         assertTrue(sumMedium >= sumEasy + measurableMargin,
             "Medium 抓分方总分(" + sumMedium + ")应显著高于 Easy(" + sumEasy + ")，差距≥" + measurableMargin);
-        assertTrue(sumHard >= sumEasy + measurableMargin,
-            "Hard 抓分方总分(" + sumHard + ")应显著高于 Easy(" + sumEasy + ")，差距≥" + measurableMargin);
-        // Hard 的明显单张跟牌场景已改走 MediumAI（带记牌器），其抓分不应明显低于 Medium，
-        // 守卫「Hard 必须是最强」的核心要求（防止回退到仅用 EasyAI 启发式的旧实现）。
-        assertTrue(sumHard >= sumMedium * 0.9,
-            "Hard 抓分方总分(" + sumHard + ")不应明显低于 Medium(" + sumMedium + ")");
+        // Hard 的 rollout 用 MediumAI、明显跟牌场景委托 MediumAI，并在争分场景叠加 ISMCTS，
+        // 其抓分应显著高于 Medium——守卫「Hard 必须最强且与 Medium 可区分」的核心要求。
+        assertTrue(sumHard >= sumMedium + measurableMargin,
+            "Hard 抓分方总分(" + sumHard + ")应显著高于 Medium(" + sumMedium + ")，差距≥" + measurableMargin);
     }
 
     private static double avgMillis(List<Long> nanos) {
