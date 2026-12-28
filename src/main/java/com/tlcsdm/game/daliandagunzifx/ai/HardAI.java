@@ -294,10 +294,12 @@ public class HardAI implements AIStrategy {
 
         // 预算：以迭代尝试数 attempts 为循环上限；可复现模式（timeBounded=false）不受墙钟影响，
         // 严格跑满预算 → 固定种子的决策与机器速度/负载无关；生产默认模式再叠加墙钟兜底。
+        // 另外响应线程中断：UI 取消过时搜索时能尽快退出（测试/可复现模式不会被中断，行为不变）。
         // lastSearchIterations 只统计「完整走完 rollout 并回传」的迭代，失败/异常迭代不计入。
         int attempts = 0;
         while (attempts < maxIterations
-               && (!timeBounded || System.currentTimeMillis() - startTime < TIME_LIMIT_MS)) {
+               && (!timeBounded || System.currentTimeMillis() - startTime < TIME_LIMIT_MS)
+               && !Thread.currentThread().isInterrupted()) {
             attempts++;
             // 1. 采样一个与公开信息相容的确定化（随机分配未知手牌）
             GameEngine state = createDeterminization(player, engine);

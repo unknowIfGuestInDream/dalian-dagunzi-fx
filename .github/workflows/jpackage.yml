@@ -100,7 +100,8 @@ jobs:
             --strip-debug --no-header-files --no-man-pages --compress=zip-6 \
             --output jpackage-jre
 
-      - name: Run jpackage
+      - name: Run jpackage (Unix)
+        if: matrix.platform != 'windows'
         shell: bash
         run: |
           PACKAGE_ARGS=()
@@ -120,6 +121,27 @@ jobs:
             --java-options "-Dfile.encoding=UTF-8" \
             --java-options "--enable-native-access=ALL-UNNAMED" \
             "${PACKAGE_ARGS[@]}"
+
+      # Windows 必须用 PowerShell 运行 jpackage：Git bash(MSYS) 会把含正斜杠的相对路径
+      # 参数 `build/app` 做路径转换/拆分，导致 jpackage 收到游离的 `build` 令牌并报
+      # “Invalid Option: [build]”。PowerShell 不做该转换，且 jpackage 在 Windows 下接受正斜杠路径。
+      - name: Run jpackage (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          jpackage `
+            --type ${{ matrix.package-type }} `
+            --name "大连打滚子" `
+            --app-version ${{ steps.version.outputs.version }} `
+            --input build/app `
+            --main-jar dalian-dagunzi.jar `
+            --runtime-image jpackage-jre `
+            --dest dist `
+            --description "大连打滚子纸牌游戏" `
+            --vendor "tlcsdm" `
+            --java-options "-Dfile.encoding=UTF-8" `
+            --java-options "--enable-native-access=ALL-UNNAMED"
+          if ($LASTEXITCODE -ne 0) { throw "jpackage 失败，退出码 $LASTEXITCODE" }
 
       - name: Prepare artifact
         shell: bash

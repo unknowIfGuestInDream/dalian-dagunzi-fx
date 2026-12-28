@@ -30,7 +30,14 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
@@ -45,6 +52,7 @@ import com.badlogic.gdx.scenes.scene2d.utils.ClickListener;
 import com.badlogic.gdx.scenes.scene2d.utils.TextureRegionDrawable;
 import com.badlogic.gdx.utils.Align;
 import com.tlcsdm.game.daliandagunzifx.DaGunZiGame;
+import com.tlcsdm.game.daliandagunzifx.ai.AILevel;
 import com.tlcsdm.game.daliandagunzifx.ai.AIStrategy;
 import com.tlcsdm.game.daliandagunzifx.ai.EasyAI;
 import com.tlcsdm.game.daliandagunzifx.ai.HardAI;
@@ -75,6 +83,8 @@ import com.tlcsdm.game.daliandagunzifx.ui.UiUtils;
  */
 public class GameScreen extends BaseStageScreen {
 
+    private static final Logger log = LoggerFactory.getLogger(GameScreen.class);
+
     private static final float CARD_W = CardActor.CARD_WIDTH;
     private static final float CARD_H = CardActor.CARD_HEIGHT;
     private static final float OVERLAP = 25f;
@@ -89,6 +99,21 @@ public class GameScreen extends BaseStageScreen {
     private AIStrategy aiStrategy;
     private GameEngine engine;
     private final AppConfig config = AppConfig.getInstance();
+
+    // AI 后台执行器：ISMCTS 等重计算在此单线程上运行，经 Gdx.app.postRunnable 回主线程落子，
+    // 避免阻塞渲染线程（PERF-01/AI-01）。守护线程，随 JVM 退出，并在 dispose 时显式关闭。
+    private final ExecutorService aiExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "dgz-ai-worker");
+        t.setDaemon(true);
+        return t;
+    });
+    // 屏幕是否已销毁（volatile：后台线程据此在回主线程前短路，避免操作已释放的舞台）。
+    private volatile boolean disposed;
+    // AI 出牌请求序号（仅主线程读写）：每次调度 AI 决策自增，换局/重开时作废旧的在途结果，
+    // 保证后台返回的决策只在仍然有效时才落子。
+    private int aiTurnToken;
+    // 当前在途的 AI 决策任务（仅主线程读写）：换局/重开/重新提交/销毁时取消，避免新回合排在过时搜索之后。
+    private Future<?> aiTaskFuture;
 
     // 顶层容器
     private final Group centerGroup = new Group();
@@ -304,12 +329,22 @@ public class GameScreen extends BaseStageScreen {
     }
 
     private void initAIStrategy() {
-        aiStrategy = switch (config.getAiLevel()) {
+        aiStrategy = createStrategy(config.getAiLevel(), cardTracker);
+    }
+
+    /**
+     * 按难度与给定记牌器创建一个 AI 策略并套用当前「激进」配置。
+     * 既供主线程持有的 {@link #aiStrategy}（叫主/埋底），也供后台决策绑定<strong>记牌器快照</strong>，
+     * 从而让后台线程只操作独享副本、与主线程共享状态完全隔离（PERF-01/AI-01）。
+     */
+    private AIStrategy createStrategy(AILevel level, CardTracker tracker) {
+        AIStrategy strategy = switch (level) {
             case EASY -> new EasyAI();
-            case MEDIUM -> new MediumAI(cardTracker);
-            case HARD -> new HardAI(cardTracker);
+            case MEDIUM -> new MediumAI(tracker);
+            case HARD -> new HardAI(tracker);
         };
-        aiStrategy.setAggressive(config.isAggressive());
+        strategy.setAggressive(config.isAggressive());
+        return strategy;
     }
 
     private void restartCurrentRound() {
@@ -327,6 +362,9 @@ public class GameScreen extends BaseStageScreen {
     }
 
     private void startNewRound() {
+        // 作废可能仍在途的上一局 AI 决策：换局后其结果不应再落子（后台只操作快照，不会破坏本局状态）
+        aiTurnToken++;
+        cancelPendingAiTask();
         cardTracker.reset();
         selectedKittyCards.clear();
         originalKitty.clear();
@@ -796,11 +834,106 @@ public class GameScreen extends BaseStageScreen {
             waitingForHumanPlay = false;
             updateHumanHand();
             setStatus(currentPlayer.getName() + " 思考中...");
-            schedule(0.5f, () -> {
-                List<Card> cards = aiStrategy.chooseCards(currentPlayer, engine);
-                executePlayMulti(currentIdx, cards);
-            });
+            // 保留 0.5s 停顿用于节奏感；停顿结束后把 AI 决策提交到后台线程，避免阻塞渲染线程。
+            final int idx = currentIdx;
+            final int token = ++aiTurnToken;
+            schedule(0.5f, () -> submitAiTurn(idx, token));
         }
+    }
+
+    /**
+     * 在后台线程计算 AI 出牌并回主线程落子（PERF-01/AI-01）。
+     * <p>
+     * 关键点：在<strong>主线程</strong>对引擎与记牌器各做一次一致性快照，后台线程只在这些
+     * 独享副本上决策 → 与主线程共享状态（{@link #engine}/{@link #cardTracker}/手牌）无任何数据竞争，
+     * 即便此刻玩家点「重开本局」触发 {@code reset} 也不会影响后台计算；最终以 {@link #aiTurnToken}
+     * 作废过期结果。返回的牌与真实手牌是同一批不可变 {@link Card}（{@code copy} 共享牌引用），
+     * 故可直接在真实引擎上校验并出牌。
+     * <p>
+     * 兜底（空/异常）决策同样在后台线程计算，渲染线程只负责最终落子；结果经
+     * {@link Gdx#app} 回主线程后再挂到<strong>牌桌 Stage 的 Action 队列</strong>，
+     * 从而仅当牌桌重新可见（{@code render} 驱动 {@code stage.act}）时才真正落子——
+     * 避免在规则页隐藏牌桌期间提交出牌、丢失出牌动画。
+     */
+    private void submitAiTurn(int playerIndex, int token) {
+        if (!isAiTurnStillValid(playerIndex, token)) {
+            return;
+        }
+        final GameEngine snapshot = engine.copy();
+        final CardTracker trackerSnapshot = cardTracker.copy();
+        // 在 UI 线程一次性读取「激进」配置并下传，避免后台工作线程读取共享的 AppConfig（线程安全）。
+        final boolean aggressive = config.isAggressive();
+        final AIStrategy worker = createStrategy(config.getAiLevel(), trackerSnapshot);
+        // 取消可能仍在队列/运行的上一次在途任务，避免新回合排在过时搜索之后
+        cancelPendingAiTask();
+        aiTaskFuture = aiExecutor.submit(() -> {
+            List<Card> cards = chooseCardsWithFallback(worker, snapshot, playerIndex, aggressive);
+            if (disposed || Thread.currentThread().isInterrupted()) {
+                return;
+            }
+            Gdx.app.postRunnable(() -> {
+                if (disposed) {
+                    return;
+                }
+                stage.addAction(Actions.run(() -> applyAiTurn(playerIndex, token, cards, aggressive)));
+            });
+        });
+    }
+
+    /**
+     * 后台线程计算 AI 出牌：优先用配置策略，异常/空结果时记录日志并在<strong>同一后台线程</strong>
+     * 用轻量 {@link EasyAI} 兜底，保证渲染线程不做重计算、且本回合总能产出一手牌。
+     */
+    private List<Card> chooseCardsWithFallback(AIStrategy worker, GameEngine snapshot,
+                                               int playerIndex, boolean aggressive) {
+        Player snapshotPlayer = snapshot.getPlayers()[playerIndex];
+        try {
+            List<Card> cards = worker.chooseCards(snapshotPlayer, snapshot);
+            if (cards != null && !cards.isEmpty()) {
+                return cards;
+            }
+            log.warn("AI 策略返回空决策，改用兜底策略（玩家 {}）", playerIndex);
+        } catch (RuntimeException e) {
+            log.error("AI 策略决策异常，改用兜底策略（玩家 {}）", playerIndex, e);
+        }
+        return fallbackStrategy(aggressive).chooseCards(snapshotPlayer, snapshot);
+    }
+
+    /** 兜底轻量策略：统一用下传的「激进」配置构造 {@link EasyAI}，供后台/主线程两处兜底一致复用。 */
+    private EasyAI fallbackStrategy(boolean aggressive) {
+        EasyAI easy = new EasyAI();
+        easy.setAggressive(aggressive);
+        return easy;
+    }
+
+    /** 在主线程落子：再次校验在途结果仍然有效，必要时用轻量策略兜底，保证对局继续。 */
+    private void applyAiTurn(int playerIndex, int token, List<Card> cards, boolean aggressive) {
+        if (!isAiTurnStillValid(playerIndex, token)) {
+            return;
+        }
+        aiTaskFuture = null;
+        if (cards == null || cards.isEmpty() || !engine.isValidPlay(playerIndex, cards)) {
+            // 理论上不可达（token 守卫确保引擎状态未变、后台已保证非空）：作为最后防线保证回合必然推进
+            log.warn("AI 决策在真实引擎上无效，主线程兜底（玩家 {}）", playerIndex);
+            cards = fallbackStrategy(aggressive).chooseCards(players[playerIndex], engine);
+        }
+        executePlayMulti(playerIndex, cards);
+    }
+
+    /** 取消在途 AI 决策任务：移除未开始的排队任务并中断正在运行的搜索（HardAI 会据中断标志尽快退出）。 */
+    private void cancelPendingAiTask() {
+        if (aiTaskFuture != null) {
+            aiTaskFuture.cancel(true);
+            aiTaskFuture = null;
+        }
+    }
+
+    /** 当前仍停留在该 AI 玩家的出牌决策、且未换局/未销毁时，这次 AI 请求才有效。 */
+    private boolean isAiTurnStillValid(int playerIndex, int token) {
+        return !disposed
+            && token == aiTurnToken
+            && engine.getPhase() == GamePhase.PLAYING
+            && engine.getCurrentPlayerIndex() == playerIndex;
     }
 
     private void handleHumanCardClick(Card card) {
@@ -1527,5 +1660,14 @@ public class GameScreen extends BaseStageScreen {
 
     private void schedule(float delaySeconds, Runnable runnable) {
         stage.addAction(Actions.sequence(Actions.delay(delaySeconds), Actions.run(runnable)));
+    }
+
+    @Override
+    public void dispose() {
+        // 标记销毁并关闭后台 AI 线程，避免线程泄漏；在途任务回主线程时会因 disposed 短路。
+        disposed = true;
+        cancelPendingAiTask();
+        aiExecutor.shutdownNow();
+        super.dispose();
     }
 }

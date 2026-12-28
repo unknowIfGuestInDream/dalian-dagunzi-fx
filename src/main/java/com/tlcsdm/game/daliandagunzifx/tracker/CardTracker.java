@@ -51,6 +51,35 @@ public class CardTracker {
         }
     }
 
+    /**
+     * 复制构造器：深拷贝全部可变状态（已出牌集合、各玩家缺门与已出牌历史）。
+     * {@code allCards} 为构造后只读的完整牌堆，可安全共享引用。
+     */
+    private CardTracker(CardTracker other) {
+        // allCards 构造后不再修改（仅读），快照间共享引用即可，省去 162 张牌的重建开销
+        this.allCards = other.allCards;
+        this.playedCards = new HashSet<>(other.playedCards);
+        this.playerVoidSuits = new HashMap<>();
+        for (Map.Entry<Integer, Set<Suit>> e : other.playerVoidSuits.entrySet()) {
+            this.playerVoidSuits.put(e.getKey(), new HashSet<>(e.getValue()));
+        }
+        this.playedByPlayer = new HashMap<>();
+        for (Map.Entry<Integer, List<Card>> e : other.playedByPlayer.entrySet()) {
+            this.playedByPlayer.put(e.getKey(), new ArrayList<>(e.getValue()));
+        }
+    }
+
+    /**
+     * 返回一个与当前记牌器状态一致的独立副本。用于把公开记牌信息安全地交给
+     * <strong>后台线程</strong>的 AI 决策：主线程持有的共享记牌器与后台使用的快照互不影响，
+     * 从根本上消除「后台读、主线程 {@link #reset()}/{@link #cardPlayed}」的数据竞争（PERF-01/AI-01）。
+     *
+     * @return 深拷贝的记牌器快照
+     */
+    public CardTracker copy() {
+        return new CardTracker(this);
+    }
+
     private List<Card> buildFullDeck() {
         List<Card> cards = new ArrayList<>(162);
         int id = 0;
