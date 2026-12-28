@@ -134,6 +134,16 @@ jobs:
           $inputDir = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $workspace "build") "app"))
           $runtimeDir = [System.IO.Path]::GetFullPath((Join-Path $workspace "jpackage-jre"))
           $destDir = [System.IO.Path]::GetFullPath((Join-Path $workspace "dist"))
+          $jpackageExe = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $env:JAVA_HOME "bin") "jpackage.exe"))
+          if (-not (Test-Path -LiteralPath $jpackageExe -PathType Leaf)) {
+            throw "未找到 jpackage：$jpackageExe"
+          }
+          if (-not (Test-Path -LiteralPath $inputDir -PathType Container)) {
+            throw "未找到 jpackage 输入目录：$inputDir"
+          }
+          if (-not (Test-Path -LiteralPath $runtimeDir -PathType Container)) {
+            throw "未找到自定义运行时目录：$runtimeDir"
+          }
           New-Item -ItemType Directory -Force -Path $destDir | Out-Null
           $jpackageArgs = @(
             "--type", "${{ matrix.package-type }}",
@@ -149,7 +159,8 @@ jobs:
             "--java-options", "--enable-native-access=ALL-UNNAMED"
           )
           $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
-          $startInfo.FileName = "jpackage"
+          $startInfo.FileName = $jpackageExe
+          $startInfo.WorkingDirectory = $workspace
           $startInfo.UseShellExecute = $false
           foreach ($argument in $jpackageArgs) {
             $startInfo.ArgumentList.Add([string]$argument)
