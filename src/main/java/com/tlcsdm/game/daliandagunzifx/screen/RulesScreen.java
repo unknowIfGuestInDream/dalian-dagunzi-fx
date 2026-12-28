@@ -45,7 +45,7 @@ import com.tlcsdm.game.daliandagunzifx.ui.UiUtils;
  */
 public class RulesScreen extends BaseStageScreen {
 
-    private final Screen previous;
+    private Screen previous;
 
     public RulesScreen(DaGunZiGame game, Screen previous) {
         super(game);
@@ -96,7 +96,10 @@ public class RulesScreen extends BaseStageScreen {
     }
 
     private void back() {
-        game.setScreen(previous);
+        // 返回时要恢复的上一屏必须存活：先置空字段再切屏，避免随后 dispose() 连带释放它。
+        Screen p = previous;
+        previous = null;
+        game.setScreen(p);
         dispose();
     }
 
@@ -111,5 +114,16 @@ public class RulesScreen extends BaseStageScreen {
     protected void rebuildForTheme() {
         stage.clear();
         build();
+    }
+
+    @Override
+    public void dispose() {
+        super.dispose();
+        // 应用在规则页打开时关闭：此处仍持有被挂起的上一屏（如 GameScreen），
+        // 一并释放，避免其后台 AI 线程等资源泄漏（back() 已置空，故正常返回不会误释放）。
+        if (previous != null) {
+            previous.dispose();
+            previous = null;
+        }
     }
 }
