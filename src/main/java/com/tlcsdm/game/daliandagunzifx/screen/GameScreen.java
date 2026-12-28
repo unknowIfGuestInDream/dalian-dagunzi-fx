@@ -861,11 +861,13 @@ public class GameScreen extends BaseStageScreen {
         }
         final GameEngine snapshot = engine.copy();
         final CardTracker trackerSnapshot = cardTracker.copy();
+        // 在 UI 线程一次性读取「激进」配置并下传，避免后台工作线程读取共享的 AppConfig（线程安全）。
+        final boolean aggressive = config.isAggressive();
         final AIStrategy worker = createStrategy(config.getAiLevel(), trackerSnapshot);
         // 取消可能仍在队列/运行的上一次在途任务，避免新回合排在过时搜索之后
         cancelPendingAiTask();
         aiTaskFuture = aiExecutor.submit(() -> {
-            List<Card> cards = chooseCardsWithFallback(worker, snapshot, playerIndex);
+            List<Card> cards = chooseCardsWithFallback(worker, snapshot, playerIndex, aggressive);
             if (disposed || Thread.currentThread().isInterrupted()) {
                 return;
             }
@@ -873,7 +875,7 @@ public class GameScreen extends BaseStageScreen {
                 if (disposed) {
                     return;
                 }
-                stage.addAction(Actions.run(() -> applyAiTurn(playerIndex, token, cards)));
+                stage.addAction(Actions.run(() -> applyAiTurn(playerIndex, token, cards, aggressive)));
             });
         });
     }
@@ -882,7 +884,8 @@ public class GameScreen extends BaseStageScreen {
      * 后台线程计算 AI 出牌：优先用配置策略，异常/空结果时记录日志并在<strong>同一后台线程</strong>
      * 用轻量 {@link EasyAI} 兜底，保证渲染线程不做重计算、且本回合总能产出一手牌。
      */
-    private List<Card> chooseCardsWithFallback(AIStrategy worker, GameEngine snapshot, int playerIndex) {
+    private List<Card> chooseCardsWithFallback(AIStrategy worker, GameEngine snapshot,
+                                               int playerIndex, boolean aggressive) {
         Player snapshotPlayer = snapshot.getPlayers()[playerIndex];
         try {
             List<Card> cards = worker.chooseCards(snapshotPlayer, snapshot);
@@ -893,11 +896,18 @@ public class GameScreen extends BaseStageScreen {
         } catch (RuntimeException e) {
             log.error("AI 策略决策异常，改用兜底策略（玩家 {}）", playerIndex, e);
         }
-        return new EasyAI().chooseCards(snapshotPlayer, snapshot);
+        return fallbackStrategy(aggressive).chooseCards(snapshotPlayer, snapshot);
+    }
+
+    /** 兜底轻量策略：统一用下传的「激进」配置构造 {@link EasyAI}，供后台/主线程两处兜底一致复用。 */
+    private EasyAI fallbackStrategy(boolean aggressive) {
+        EasyAI easy = new EasyAI();
+        easy.setAggressive(aggressive);
+        return easy;
     }
 
     /** 在主线程落子：再次校验在途结果仍然有效，必要时用轻量策略兜底，保证对局继续。 */
-    private void applyAiTurn(int playerIndex, int token, List<Card> cards) {
+    private void applyAiTurn(int playerIndex, int token, List<Card> cards, boolean aggressive) {
         if (!isAiTurnStillValid(playerIndex, token)) {
             return;
         }
@@ -905,7 +915,7 @@ public class GameScreen extends BaseStageScreen {
         if (cards == null || cards.isEmpty() || !engine.isValidPlay(playerIndex, cards)) {
             // 理论上不可达（token 守卫确保引擎状态未变、后台已保证非空）：作为最后防线保证回合必然推进
             log.warn("AI 决策在真实引擎上无效，主线程兜底（玩家 {}）", playerIndex);
-            cards = new EasyAI().chooseCards(players[playerIndex], engine);
+            cards = fallbackStrategy(aggressive).chooseCards(players[playerIndex], engine);
         }
         executePlayMulti(playerIndex, cards);
     }
