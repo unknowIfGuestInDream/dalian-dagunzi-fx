@@ -253,7 +253,7 @@ jobs:
             "--main-jar", "dalian-dagunzi.jar",
             "--runtime-image", $runtimeDir,
             "--dest", $destDir,
-            "--description", "Dalian Dagunzi Card Game",
+            "--description", "Dalian-Dagunzi-Card-Game",
             "--vendor", "tlcsdm",
             "--java-options", "-Dfile.encoding=UTF-8",
             "--java-options", "--enable-native-access=ALL-UNNAMED"
