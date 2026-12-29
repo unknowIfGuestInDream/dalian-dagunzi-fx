@@ -210,6 +210,14 @@ jobs:
           $runtimeDir = [System.IO.Path]::GetFullPath((Join-Path $workspace "jpackage-jre"))
           $destDir = [System.IO.Path]::GetFullPath((Join-Path $workspace "dist"))
           $jpackageExe = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $env:JAVA_HOME "bin") "jpackage.exe"))
+          $packageType = "${{ matrix.package-type }}"
+          $appVersion = "${{ steps.version.outputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($packageType)) {
+            throw "jpackage package-type 为空"
+          }
+          if ([string]::IsNullOrWhiteSpace($appVersion)) {
+            throw "jpackage app-version 为空"
+          }
           if (-not (Test-Path -LiteralPath $jpackageExe -PathType Leaf)) {
             throw "未找到 jpackage：$jpackageExe"
           }
@@ -221,17 +229,17 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path $destDir | Out-Null
           $jpackageArgs = @(
-            "--type", "${{ matrix.package-type }}",
-            "--name", "大连打滚子",
-            "--app-version", "${{ steps.version.outputs.version }}",
-            "--input", $inputDir,
-            "--main-jar", "dalian-dagunzi.jar",
-            "--runtime-image", $runtimeDir,
-            "--dest", $destDir,
-            "--description", "大连打滚子纸牌游戏",
-            "--vendor", "tlcsdm",
-            "--java-options", "-Dfile.encoding=UTF-8",
-            "--java-options", "--enable-native-access=ALL-UNNAMED"
+            "--type=$packageType",
+            "--name=大连打滚子",
+            "--app-version=$appVersion",
+            "--input=$inputDir",
+            "--main-jar=dalian-dagunzi.jar",
+            "--runtime-image=$runtimeDir",
+            "--dest=$destDir",
+            "--description=大连打滚子纸牌游戏",
+            "--vendor=tlcsdm",
+            "--java-options=-Dfile.encoding=UTF-8",
+            "--java-options=--enable-native-access=ALL-UNNAMED"
           )
           $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
           $startInfo.FileName = $jpackageExe
