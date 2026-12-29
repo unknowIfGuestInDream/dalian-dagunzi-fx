@@ -229,17 +229,17 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path $destDir | Out-Null
           $jpackageArgs = @(
-            "--type=$packageType",
-            "--name=大连打滚子",
-            "--app-version=$appVersion",
-            "--input=$inputDir",
-            "--main-jar=dalian-dagunzi.jar",
-            "--runtime-image=$runtimeDir",
-            "--dest=$destDir",
-            "--description=大连打滚子纸牌游戏",
-            "--vendor=tlcsdm",
-            "--java-options=-Dfile.encoding=UTF-8",
-            "--java-options=--enable-native-access=ALL-UNNAMED"
+            "--type", $packageType,
+            "--name", "大连打滚子",
+            "--app-version", $appVersion,
+            "--input", $inputDir,
+            "--main-jar", "dalian-dagunzi.jar",
+            "--runtime-image", $runtimeDir,
+            "--dest", $destDir,
+            "--description", "大连打滚子纸牌游戏",
+            "--vendor", "tlcsdm",
+            "--java-options", "-Dfile.encoding=UTF-8",
+            "--java-options", "--enable-native-access=ALL-UNNAMED"
           )
           $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
           $startInfo.FileName = $jpackageExe
