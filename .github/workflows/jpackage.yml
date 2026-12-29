@@ -203,6 +203,14 @@ jobs:
       # `--input` 路径里的 `build` 被当成游离令牌，报“Invalid Option: [build]”。
       # 为彻底绕开命令行令牌化，这里改用 jpackage 的 @argfile：命令行只出现纯 ASCII
       # 的 `@参数文件` 路径，所有真实参数（含中文）由 jpackage 以 UTF-8 逐行读取。
+      #
+      # 另：exe/msi 安装包由 WiX 生成，`--name` 会成为安装目录、启动器与 jpackage
+      # 内部 `image\<name>` 工作目录的名字。WiX 的 light.exe 依赖系统 ANSI 代码页
+      # 定位/读取这些路径，en-US runner 的 CP_ACP=windows-1252 无法表示中文，导致
+      # `light.exe ... in ...\image\大连打滚子` 读不到文件而以 311 退出。故 Windows
+      # 安装包的 `--name` 必须用纯 ASCII（dalian-dagunzi，与 jar / Linux 包名一致）；
+      # 中文品牌保留在 `--description`/`--vendor`（仅作为写入 MSI 的字符串内容，不落
+      # 到文件系统路径，由 WiX 以 Unicode 处理，不受 ANSI 代码页影响）。
       - name: Run jpackage (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -235,7 +243,7 @@ jobs:
           # 从而吃掉 Windows 路径里的 `\`；runner 路径不含空格，逐行未加引号最稳妥。
           $argfileLines = @(
             "--type", $packageType,
-            "--name", "大连打滚子",
+            "--name", "dalian-dagunzi",
             "--app-version", $appVersion,
             "--input", $inputDir,
             "--main-jar", "dalian-dagunzi.jar",
