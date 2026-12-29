@@ -54,23 +54,17 @@ jobs:
           JDEPS_MULTI_RELEASE: ${{ env.JAVA_VERSION }}
         shell: bash
         run: |
-          CONSERVATIVE_MODULES=java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.xml,jdk.unsupported
-          
-          # 在 Windows Git Bash 上，相对路径和 JAVA_HOME 需要转换为 Unix 风格路径
+          # 只在 Unix 平台（Linux/macOS）上执行 bash jlink
           if [[ "$(uname -s)" =~ MINGW|MSYS|CYGWIN ]]; then
-            PATH_SEPARATOR=';'
-            # 在 Windows 上使用 pwd -W 获取 Windows 风格的绝对路径，然后转换为 MSYS2 路径
-            WORKSPACE="$(cd . && pwd)"
-            APP_JAR="$WORKSPACE/build/app/dalian-dagunzi.jar"
-            LIB_PATH="$WORKSPACE/build/app/lib"
-            # JAVA_HOME 在 Windows 上是 Windows 路径（C:\...），需转换为 MSYS2 路径
-            JLINK_MODULE_PATH="$(cygpath "$JAVA_HOME")/jmods"
-          else
-            PATH_SEPARATOR=':'
-            APP_JAR="build/app/dalian-dagunzi.jar"
-            LIB_PATH="build/app/lib"
-            JLINK_MODULE_PATH="$JAVA_HOME/jmods"
+            echo "跳过 bash jlink 步骤（将在 PowerShell 中执行）"
+            exit 0
           fi
+          
+          CONSERVATIVE_MODULES=java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.xml,jdk.unsupported
+          PATH_SEPARATOR=':'
+          APP_JAR="build/app/dalian-dagunzi.jar"
+          LIB_PATH="build/app/lib"
+          JLINK_MODULE_PATH="$JAVA_HOME/jmods"
           
           JDEPS_MODULE_PATH="$JLINK_MODULE_PATH"
           if [ -d "$LIB_PATH" ]; then
@@ -112,6 +106,74 @@ jobs:
             --add-modules "$MODULES" \
             --strip-debug --no-header-files --no-man-pages --compress=zip-6 \
             --output jpackage-jre
+
+      - name: Create custom JRE with jlink (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $workspace = (Get-Location).Path
+          $inputDir = Join-Path (Join-Path $workspace "build") "app"
+          $runtimeDir = Join-Path $workspace "jpackage-jre"
+          
+          if (-not (Test-Path -LiteralPath $inputDir -PathType Container)) {
+            throw "未找到 jpackage 输入目录：$inputDir"
+          }
+          
+          $appJar = Join-Path $inputDir "dalian-dagunzi.jar"
+          if (-not (Test-Path -LiteralPath $appJar -PathType Leaf)) {
+            throw "未找到应用 Jar：$appJar"
+          }
+          
+          $conservativeModules = "java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.xml,jdk.unsupported"
+          $jlinkModulePath = Join-Path $env:JAVA_HOME "jmods"
+          $jdepsModulePath = $jlinkModulePath
+          $libPath = Join-Path $inputDir "lib"
+          
+          if (Test-Path -LiteralPath $libPath -PathType Container) {
+            $jdepsModulePath = "$jdepsModulePath;$libPath"
+          }
+          
+          # 运行 jdeps 分析依赖模块
+          $jdepsOutput = & jdeps --ignore-missing-deps --multi-release $env:JAVA_VERSION --module-path $jdepsModulePath --print-module-deps $appJar 2>$null
+          $rawModules = if ($jdepsOutput) { ($jdepsOutput | Where-Object { $_ -ne "unnamed" }) -join "," } else { "" }
+          
+          # 检测并过滤模块
+          $detectedModules = ""
+          if ($rawModules -match "^[A-Za-z0-9_.\-]+(,[A-Za-z0-9_.\-]+)*$") {
+            $detected = ($rawModules.Split(",") | Where-Object { $_ -match "^(java|jdk|javafx)\." }) -join ","
+            if ($detected) { $detectedModules = $detected }
+          }
+          
+          if ([string]::IsNullOrEmpty($detectedModules)) {
+            $modules = $conservativeModules
+            Write-Host "jdeps 分析失败，回退到保守模块集"
+          } else {
+            # 合并保守模块和检测模块，去重
+            $allModules = ($conservativeModules.Split(",") + $detectedModules.Split(",") | Select-Object -Unique) -join ","
+            $modules = $allModules
+            Write-Host "jdeps 检测到的模块：$detectedModules"
+            Write-Host "jlink 最终模块集合：$modules"
+          }
+          
+          if ($modules -like "*javafx*") {
+            $jlinkModulePath = "$jlinkModulePath;$libPath"
+          }
+          
+          if (Test-Path -LiteralPath $runtimeDir -PathType Container) {
+            Remove-Item -Recurse -Force -Path $runtimeDir
+          }
+          
+          # 执行 jlink
+          $jlinkArgs = @(
+            "--module-path", $jlinkModulePath,
+            "--add-modules", $modules,
+            "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=zip-6",
+            "--output", $runtimeDir
+          )
+          & jlink $jlinkArgs
+          if ($LASTEXITCODE -ne 0) {
+            throw "jlink 失败，退出码 $LASTEXITCODE"
+          }
 
       - name: Run jpackage (Unix)
         if: matrix.platform != 'windows'
