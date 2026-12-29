@@ -55,18 +55,31 @@ jobs:
         shell: bash
         run: |
           CONSERVATIVE_MODULES=java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.xml,jdk.unsupported
-          case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) PATH_SEPARATOR=';' ;;
-            *) PATH_SEPARATOR=':' ;;
-          esac
-          JLINK_MODULE_PATH="$JAVA_HOME/jmods"
-          JDEPS_MODULE_PATH="$JLINK_MODULE_PATH"
-          if [ -d build/app/lib ]; then
-            JDEPS_MODULE_PATH="$JDEPS_MODULE_PATH${PATH_SEPARATOR}build/app/lib"
+          
+          # 在 Windows Git Bash 上，相对路径和 JAVA_HOME 需要转换为 Unix 风格路径
+          if [[ "$(uname -s)" =~ MINGW|MSYS|CYGWIN ]]; then
+            PATH_SEPARATOR=';'
+            # 在 Windows 上使用 pwd -W 获取 Windows 风格的绝对路径，然后转换为 MSYS2 路径
+            WORKSPACE="$(cd . && pwd)"
+            APP_JAR="$WORKSPACE/build/app/dalian-dagunzi.jar"
+            LIB_PATH="$WORKSPACE/build/app/lib"
+            # JAVA_HOME 在 Windows 上是 Windows 路径（C:\...），需转换为 MSYS2 路径
+            JLINK_MODULE_PATH="$(cygpath "$JAVA_HOME")/jmods"
+          else
+            PATH_SEPARATOR=':'
+            APP_JAR="build/app/dalian-dagunzi.jar"
+            LIB_PATH="build/app/lib"
+            JLINK_MODULE_PATH="$JAVA_HOME/jmods"
           fi
-          APP_JAR=build/app/dalian-dagunzi.jar
+          
+          JDEPS_MODULE_PATH="$JLINK_MODULE_PATH"
+          if [ -d "$LIB_PATH" ]; then
+            JDEPS_MODULE_PATH="$JDEPS_MODULE_PATH${PATH_SEPARATOR}$LIB_PATH"
+          fi
+          
           if [ ! -f "$APP_JAR" ]; then
-            echo "::error::未找到应用 Jar：$APP_JAR"
+            echo "::error::未找到应用 Jar：$APP_JAR（工作目录：$(pwd)）"
+            ls -la build/app 2>&1 || echo "build/app 目录不存在"
             exit 1
           fi
           RAW_MODULES=
@@ -91,7 +104,7 @@ jobs:
             echo "jlink 最终模块集合：$MODULES"
           fi
           if [[ "$MODULES" == *javafx.* ]]; then
-            JLINK_MODULE_PATH="$JLINK_MODULE_PATH${PATH_SEPARATOR}build/app/lib"
+            JLINK_MODULE_PATH="$JLINK_MODULE_PATH${PATH_SEPARATOR}$LIB_PATH"
           fi
           rm -rf jpackage-jre
           jlink \
