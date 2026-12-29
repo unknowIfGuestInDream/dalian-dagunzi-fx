@@ -202,15 +202,19 @@ jobs:
       # 大连打滚子` 经 best-fit 映射会引入空格/引号等分隔字符，破坏参数令牌化，使
       # `--input` 路径里的 `build` 被当成游离令牌，报“Invalid Option: [build]”。
       # 为彻底绕开命令行令牌化，这里改用 jpackage 的 @argfile：命令行只出现纯 ASCII
-      # 的 `@参数文件` 路径，所有真实参数（含中文）由 jpackage 以 UTF-8 逐行读取。
+      # 的 `@参数文件` 路径，所有真实参数由 jpackage 以 UTF-8 逐行读取。
       #
       # 另：exe/msi 安装包由 WiX 生成，`--name` 会成为安装目录、启动器与 jpackage
       # 内部 `image\<name>` 工作目录的名字。WiX 的 light.exe 依赖系统 ANSI 代码页
       # 定位/读取这些路径，en-US runner 的 CP_ACP=windows-1252 无法表示中文，导致
       # `light.exe ... in ...\image\大连打滚子` 读不到文件而以 311 退出。故 Windows
-      # 安装包的 `--name` 必须用纯 ASCII（dalian-dagunzi，与 jar / Linux 包名一致）；
-      # 中文品牌保留在 `--description`/`--vendor`（仅作为写入 MSI 的字符串内容，不落
-      # 到文件系统路径，由 WiX 以 Unicode 处理，不受 ANSI 代码页影响）。
+      # 安装包的 `--name` 必须用纯 ASCII（dalian-dagunzi，与 jar / Linux 包名一致）。
+      #
+      # 【本次修复】`--description`/`--vendor` 会被 WiX 写入 MSI 数据库字符串。jpackage
+      # 固定以 `-cultures:en-us` 调 light.exe，对应 MSI 代码页 windows-1252，无法表示
+      # 中文的 `大连打滚子纸牌游戏`，light.exe 报 LGHT0311（“字符串包含代码页 1252 中
+      # 不存在的字符”）并以退出码 311 失败。故 Windows 安装包的 `--description` 必须用
+      # 纯 ASCII；中文描述仅保留在 Linux/macOS（其打包链不受 windows-1252 代码页限制）。
       - name: Run jpackage (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -249,7 +253,7 @@ jobs:
             "--main-jar", "dalian-dagunzi.jar",
             "--runtime-image", $runtimeDir,
             "--dest", $destDir,
-            "--description", "大连打滚子纸牌游戏",
+            "--description", "Dalian Dagunzi Card Game",
             "--vendor", "tlcsdm",
             "--java-options", "-Dfile.encoding=UTF-8",
             "--java-options", "--enable-native-access=ALL-UNNAMED"
