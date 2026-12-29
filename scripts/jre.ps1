@@ -48,6 +48,17 @@ Write-Host "Analyzing module dependencies for $($jar.Name)..." -ForegroundColor 
 # Use jdeps to determine required JDK modules from the fat jar
 $modules = $null
 $jdepsErr = $null
+$conservativeModules = @(
+    'java.base',
+    'java.desktop',
+    'java.logging',
+    'java.management',
+    'java.naming',
+    'java.net.http',
+    'java.prefs',
+    'java.xml',
+    'jdk.unsupported'
+)
 try {
     $modules = & $jdepsCmd --ignore-missing-deps --multi-release 25 --print-module-deps $jar.Name 2>&1 |
         Where-Object { $_ -is [string] } | Select-Object -Last 1
@@ -61,12 +72,14 @@ if (-not $modules -or $modules.Trim() -eq '') {
     # Fallback: conservative set covering JavaFX, Preferences API, logging,
     # XML processing, and sun.misc.Unsafe access.
     # Derived from module-info.java requires and transitive runtime dependencies.
-    $modules = 'java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.xml,jdk.unsupported'
+    $modules = $conservativeModules -join ','
     Write-Host "jdeps analysis failed, using fallback modules: $modules" -ForegroundColor Yellow
     if ($jdepsErr) { Write-Host "  Reason: $jdepsErr" -ForegroundColor Yellow }
 } else {
-    $modules = $modules.Trim()
-    Write-Host "Detected modules: $modules" -ForegroundColor Cyan
+    $detectedModules = $modules.Trim().Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+    $modules = ($conservativeModules + $detectedModules | Select-Object -Unique) -join ','
+    Write-Host "Detected modules: $($detectedModules -join ',')" -ForegroundColor Cyan
+    Write-Host "Merged modules: $modules" -ForegroundColor Cyan
 }
 
 # Remove existing jre directory if present
