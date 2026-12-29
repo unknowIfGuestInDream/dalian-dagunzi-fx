@@ -197,10 +197,12 @@ jobs:
             --java-options "--enable-native-access=ALL-UNNAMED" \
             "${PACKAGE_ARGS[@]}"
 
-      # Windows 必须用 PowerShell 运行 jpackage：Git bash(MSYS) 会把含正斜杠的相对路径
-      # 参数 `build/app` 做路径转换/拆分，导致 jpackage 收到游离的 `build` 令牌并报
-      # “Invalid Option: [build]”。这里统一构造 Windows 绝对路径，并通过
-      # ProcessStartInfo.ArgumentList 逐个传参，避免参数再次被拼接拆分。
+      # Windows 下 jpackage.exe 的 JDK 启动器用 JLI_CmdToArgs 以 ANSI 代码页(CP_ACP)
+      # 解析命令行；英文语系 runner 的 ACP 为 windows-1252 无法表示中文，`--name
+      # 大连打滚子` 经 best-fit 映射会引入空格/引号等分隔字符，破坏参数令牌化，使
+      # `--input` 路径里的 `build` 被当成游离令牌，报“Invalid Option: [build]”。
+      # 为彻底绕开命令行令牌化，这里改用 jpackage 的 @argfile：命令行只出现纯 ASCII
+      # 的 `@参数文件` 路径，所有真实参数（含中文）由 jpackage 以 UTF-8 逐行读取。
       - name: Run jpackage (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -228,7 +230,10 @@ jobs:
             throw "未找到自定义运行时目录：$runtimeDir"
           }
           New-Item -ItemType Directory -Force -Path $destDir | Out-Null
-          $jpackageArgs = @(
+          # 逐行书写 @argfile：每个选项与取值各占一行，作为独立令牌。
+          # 行内不加引号——jpackage 的 argfile 解析器在引号内会把反斜杠当转义符，
+          # 从而吃掉 Windows 路径里的 `\`；runner 路径不含空格，逐行未加引号最稳妥。
+          $argfileLines = @(
             "--type", $packageType,
             "--name", "大连打滚子",
             "--app-version", $appVersion,
@@ -241,18 +246,19 @@ jobs:
             "--java-options", "-Dfile.encoding=UTF-8",
             "--java-options", "--enable-native-access=ALL-UNNAMED"
           )
+          $argfilePath = [System.IO.Path]::GetFullPath((Join-Path $workspace "jpackage.args"))
+          # 必须写 UTF-8 且不带 BOM：BOM 会并入首个令牌(--type)导致 Invalid Option。
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText($argfilePath, ($argfileLines -join "`n") + "`n", $utf8NoBom)
           Write-Host "jpackage 路径: $jpackageExe"
-          Write-Host "jpackage 参数:"
-          foreach ($argument in $jpackageArgs) {
-            Write-Host "  $argument"
-          }
+          Write-Host "jpackage 参数文件: $argfilePath"
+          Write-Host "jpackage 参数文件内容:"
+          Get-Content -LiteralPath $argfilePath | ForEach-Object { Write-Host "  $_" }
           $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
           $startInfo.FileName = $jpackageExe
           $startInfo.WorkingDirectory = $workspace
           $startInfo.UseShellExecute = $false
-          foreach ($argument in $jpackageArgs) {
-            [void]$startInfo.ArgumentList.Add($argument)
-          }
+          [void]$startInfo.ArgumentList.Add("@$argfilePath")
           $process = [System.Diagnostics.Process]::Start($startInfo)
           $process.WaitForExit()
           if ($process.ExitCode -ne 0) {
