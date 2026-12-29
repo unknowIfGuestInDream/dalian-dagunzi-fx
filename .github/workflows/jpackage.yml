@@ -199,8 +199,8 @@ jobs:
 
       # Windows 必须用 PowerShell 运行 jpackage：Git bash(MSYS) 会把含正斜杠的相对路径
       # 参数 `build/app` 做路径转换/拆分，导致 jpackage 收到游离的 `build` 令牌并报
-      # “Invalid Option: [build]”。这里统一构造 Windows 绝对路径，并用 ProcessStartInfo.ArgumentList
-      # 逐个传参，由 .NET 负责 Windows 命令行引用，避免空格和相对路径再次拆分参数。
+      # “Invalid Option: [build]”。这里统一构造 Windows 绝对路径，并通过 PowerShell
+      # 数组展开（splat）逐个传参，避免参数再次被拼接拆分。
       - name: Run jpackage (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -241,16 +241,18 @@ jobs:
             "--java-options", "-Dfile.encoding=UTF-8",
             "--java-options", "--enable-native-access=ALL-UNNAMED"
           )
-          $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
-          $startInfo.FileName = $jpackageExe
-          $startInfo.WorkingDirectory = $workspace
-          $startInfo.UseShellExecute = $false
+          Write-Host "jpackage 路径: $jpackageExe"
+          Write-Host "jpackage 参数:"
           foreach ($argument in $jpackageArgs) {
-            $startInfo.ArgumentList.Add([string]$argument)
+            Write-Host "  $argument"
           }
-          $process = [System.Diagnostics.Process]::Start($startInfo)
-          $process.WaitForExit()
-          if ($process.ExitCode -ne 0) { throw "jpackage 失败，退出码 $($process.ExitCode)" }
+          Push-Location $workspace
+          try {
+            & $jpackageExe @jpackageArgs
+            if ($LASTEXITCODE -ne 0) { throw "jpackage 失败，退出码 $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
 
       - name: Prepare artifact
         shell: bash
