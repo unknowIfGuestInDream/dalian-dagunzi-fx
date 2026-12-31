@@ -93,6 +93,8 @@ public class GameScreen extends BaseStageScreen {
     private static final float TRIBUTE_DISPLAY_SECONDS = 1.8f;
     /** 非首局叫主所需的同花色当前级牌张数（规则：2 张或以上才能叫主）。 */
     private static final int NON_FIRST_TRUMP_MIN = 2;
+    /** 顶部状态栏横向空档的最小宽度下限（仅作极端窄窗的兜底夹取，正常窗口取实际空档宽度）。 */
+    private static final float STATUS_MIN_BAND_WIDTH = 120f;
 
     private Player[] players;
     private CardTracker cardTracker;
@@ -178,7 +180,10 @@ public class GameScreen extends BaseStageScreen {
 
         statusLabel = new Label("", assets.getLabelStyle());
         statusLabel.setColor(Theme.STATUS);
-        statusLabel.setAlignment(Align.center);
+        // 顶部居中、自动换行：限定在工具栏与信息面板之间的空档内换行，避免小屏/长文案时溢出到
+        // 左上角按钮或右上角信息面板之上（issue #219）。顶对齐使文字向下生长、不会越过屏幕上边缘。
+        statusLabel.setAlignment(Align.top);
+        statusLabel.setWrap(true);
         stage.addActor(statusLabel);
 
         buildInfoPanel();
@@ -274,9 +279,6 @@ public class GameScreen extends BaseStageScreen {
         trickGroup.setBounds(0, 0, w, h);
         handGroup.setBounds(0, 0, w, h);
 
-        statusLabel.setWidth(w);
-        statusLabel.setPosition(0, h - 28);
-
         infoPanel.pack();
         infoPanel.setPosition(w - infoPanel.getWidth() - DesignTokens.SPACE_M,
             h - infoPanel.getHeight() - DesignTokens.SPACE_M);
@@ -288,6 +290,9 @@ public class GameScreen extends BaseStageScreen {
         toolbar.pack();
         toolbar.setPosition(DesignTokens.SPACE_M, h - toolbar.getHeight() - DesignTokens.SPACE_M);
 
+        // 状态栏须在工具栏/信息面板定位之后布局，才能据其宽度算出中间空档
+        layoutStatusBar(w, h);
+
         // 玩家名称位置：下(你)/左/上(搭档)/右；顶部搭档下移，避免与顶部状态栏重叠
         playerNameLabels[0].setPosition(20, 132);
         playerNameLabels[1].setPosition(20, h / 2f);
@@ -296,6 +301,19 @@ public class GameScreen extends BaseStageScreen {
 
         layoutActionTable();
         refreshDynamic();
+    }
+
+    /**
+     * 顶部状态栏布局：限定在左上角工具栏与右上角信息面板之间的横向空档内（已开启自动换行），
+     * 从而无论窗口多小、文案多长都不会溢出到两侧控件之上（issue #219：顶部红色信息与左上角
+     * 按钮重叠）。空档过窄时文字在空档内自动折行向下延伸，而非压住按钮。
+     */
+    private void layoutStatusBar(float w, float h) {
+        float statusH = toolbar.getHeight();
+        float bandLeft = toolbar.getX() + toolbar.getWidth() + DesignTokens.SPACE_M;
+        float bandRight = infoPanel.getX() - DesignTokens.SPACE_M;
+        float bandWidth = Math.max(bandRight - bandLeft, STATUS_MIN_BAND_WIDTH);
+        statusLabel.setBounds(bandLeft, h - statusH - DesignTokens.SPACE_S, bandWidth, statusH);
     }
 
     private void layoutActionTable() {
@@ -1252,6 +1270,11 @@ public class GameScreen extends BaseStageScreen {
             {cx, cy + 80f},
             {cx + 170f, cy}
         };
+        // 当前墩暂时"牌最大"的那家（-1 表示本墩尚无人出牌）：用于在其出牌组右下角叠加醒目角标
+        int winner = engine.getCurrentTrickWinner();
+        float winnerRight = 0f;
+        float winnerBottom = 0f;
+        boolean winnerFound = false;
         for (int i = 0; i < 4; i++) {
             List<Card> cards = trick[i];
             if (cards == null || cards.isEmpty()) {
@@ -1281,7 +1304,33 @@ public class GameScreen extends BaseStageScreen {
                 }
                 trickGroup.addActor(ca);
             }
+            if (i == winner) {
+                winnerRight = startX + groupW;
+                winnerBottom = yy;
+                winnerFound = true;
+            }
         }
+        if (winnerFound) {
+            addTrickWinnerBadge(winnerRight, winnerBottom);
+        }
+    }
+
+    /**
+     * 在当前墩「牌最大」的那家出牌组右下角叠加一个醒目的金色「最大」角标，便于单机玩家一眼看出
+     * 此刻哪家的牌暂时领先（issue #219）。判定由引擎 {@link GameEngine#getCurrentTrickWinner()}
+     * 给出，口径与最终赢墩完全一致。
+     */
+    private void addTrickWinnerBadge(float groupRight, float groupBottom) {
+        Table badge = new Table();
+        badge.setBackground(assets.drawable(DesignTokens.GOLD));
+        Label lbl = new Label("最大", assets.getLabelStyle());
+        lbl.setColor(DesignTokens.TRICK_WINNER_TEXT);
+        badge.add(lbl).pad(DesignTokens.SPACE_XS, DesignTokens.SPACE_S,
+            DesignTokens.SPACE_XS, DesignTokens.SPACE_S);
+        badge.pack();
+        // 贴在出牌组右下角并略向外探出，突出于牌面之上
+        badge.setPosition(groupRight - badge.getWidth() / 2f, groupBottom - badge.getHeight() / 2f);
+        trickGroup.addActor(badge);
     }
 
     private void clearTrick() {
@@ -1427,7 +1476,11 @@ public class GameScreen extends BaseStageScreen {
             if (label == null) {
                 continue;
             }
-            String name = players[i].getName() + "（" + players[i].getHand().size() + "）";
+            // 牌数只显示自己的：四家每墩起手张数一致，其余三家重复展示属冗余（issue #219）
+            String name = players[i].getName();
+            if (i == 0) {
+                name = name + "（" + players[i].getHand().size() + "）";
+            }
             if (i == dealerIdx) {
                 name = name + " [庄]";
             }

@@ -90,6 +90,8 @@ public final class DesignTokens {
     // ======================== 强调 / 控件色（主题无关）========================
     public static final Color GOLD = rgb(0xffd700);
     public static final Color STATUS_YELLOW = rgb(0xffdd57);
+    /** 出牌区"当前最大"角标的深色字（金色底上保证可读），issue #219 实时提示哪家牌最大。 */
+    public static final Color TRICK_WINNER_TEXT = rgb(0x1a1a2e);
     public static final Color GOLD_BTN = rgb(0xd4af37);
     public static final Color GOLD_BTN_DOWN = rgb(0xb8962d);
     public static final Color GOLD_BTN_OVER = rgb(0xe5c040);
