@@ -755,11 +755,17 @@ public class GameEngine {
         }
     }
 
-    public int evaluateTrick() {
-        if (trickCardsPlayed != 4) {
-            throw new IllegalStateException("Trick is not complete");
-        }
-
+    /**
+     * 计算当前墩中暂时赢牌（牌最大）的玩家索引，仅依据<strong>已经出牌</strong>的前
+     * {@code playsToConsider} 家判断（从领出者起按出牌顺序）。同牌力时先出者占先；对
+     * BANG/GUNZI 墩，只有同牌型的合法跟牌才参与比较。供 {@link #evaluateTrick()}（传 4）
+     * 与 {@link #getCurrentTrickWinner()}（传已出牌家数）复用，确保"实时最大"提示与最终
+     * 结算的判定口径完全一致。
+     *
+     * @param playsToConsider 从领出者起、按出牌顺序纳入比较的出牌家数（1..4）
+     * @return 暂时赢牌的玩家索引
+     */
+    private int computeTrickWinner(int playsToConsider) {
         List<Card> leadCards = currentTrickCards[currentTrickLeader];
         Card leadCard = leadCards.get(0);
         Suit leadSuit = trumpInfo.getEffectiveSuit(leadCard);
@@ -768,9 +774,12 @@ public class GameEngine {
         int highestStrength = -1;
 
         // 从领出者开始按出牌顺序遍历，确保同牌力时先出者赢
-        for (int offset = 0; offset < 4; offset++) {
+        for (int offset = 0; offset < playsToConsider; offset++) {
             int i = (currentTrickLeader + offset) % 4;
             List<Card> playerCards = currentTrickCards[i];
+            if (playerCards == null || playerCards.isEmpty()) {
+                continue;
+            }
 
             // For BANG/GUNZI tricks, only a valid matching play can compete
             if (currentTrickPlayType == PlayType.BANG || currentTrickPlayType == PlayType.GUNZI) {
@@ -807,6 +816,28 @@ public class GameEngine {
                 winnerIndex = i;
             }
         }
+        return winnerIndex;
+    }
+
+    /**
+     * 返回当前（可能未完成的）一墩中暂时赢牌（牌最大）的玩家索引；本墩尚无人出牌时返回 {@code -1}。
+     * 供 UI 在出牌过程中实时提示"当前哪家的牌最大"，判定口径与 {@link #evaluateTrick()} 一致。
+     */
+    public int getCurrentTrickWinner() {
+        if (trumpInfo == null || trickCardsPlayed <= 0
+            || currentTrickCards[currentTrickLeader] == null
+            || currentTrickCards[currentTrickLeader].isEmpty()) {
+            return -1;
+        }
+        return computeTrickWinner(trickCardsPlayed);
+    }
+
+    public int evaluateTrick() {
+        if (trickCardsPlayed != 4) {
+            throw new IllegalStateException("Trick is not complete");
+        }
+
+        int winnerIndex = computeTrickWinner(4);
 
         // Calculate points in the trick
         int trickPoints = 0;

@@ -144,9 +144,10 @@ public class EasyAI implements AIStrategy {
     /**
      * 领出时检查是否有适合打出的对子(棒子)或滚子。
      * 策略：
-     * 1. 优先出强副牌（A）的棒子/滚子，这些牌力大，很可能赢墩
-     * 2. 仅在残局（手牌数 ≤ {@link #SMALL_TRUMP_LEAD_MAX_HAND}）才考虑小掉主（出小主牌的棒子/滚子清理弱主）；
-     *    开局/中局手牌多时不主动甩小主，避免被对手大主管上并垫入分牌
+     * 1. 优先出强副牌 A 的棒子/滚子（非分、牌力最高，成组后几乎必赢，任何时候领出都安全）
+     * 2. 仅在残局（手牌数 ≤ {@link #SMALL_TRUMP_LEAD_MAX_HAND}）才兑现强分牌 K 的棒子/滚子
+     *    （成组同样极难被压，但 K 是分牌，残局对手主牌多半已出时领出才安全）与小掉主（出小主牌
+     *    的棒子/滚子清理弱主）；开局/中局手牌多时不主动甩出，避免被对手大主管上并垫入分牌
      * 3. 不出弱副牌的棒子/滚子，避免浪费多张牌却赢不了
      */
     protected List<Card> chooseLeadMulti(Player player, GameEngine engine) {
@@ -160,11 +161,19 @@ public class EasyAI implements AIStrategy {
             groups.computeIfAbsent(key, k -> new ArrayList<>()).add(card);
         }
 
-        // 候选：强副牌棒子/滚子（仅A，K是分牌不适合主动领出）
+        // 候选：强副牌棒子/滚子（A：非分、牌力最高，成组后极难被压，任何时候领出都安全）
         List<Card> bestStrongGunzi = null;
         int bestStrongGunziStrength = -1;
         List<Card> bestStrongBang = null;
         int bestStrongBangStrength = -1;
+
+        // 候选：强分牌棒子/滚子（K：成组后同样极难被压，但 K 是分牌(10分)，仅残局（手牌少、
+        // 对手主牌多半已出）才主动领出以兑现，避免开局/中局被对手主牌管上倒送 20 分。
+        // 修复"手里有棒K/滚K 却被拆成单张逐张领出"的问题。
+        List<Card> bestStrongPointGunzi = null;
+        int bestStrongPointGunziStrength = -1;
+        List<Card> bestStrongPointBang = null;
+        int bestStrongPointBangStrength = -1;
 
         // 候选：小主棒子/滚子（小掉主策略，越小越好）
         List<Card> bestSmallTrumpGunzi = null;
@@ -182,10 +191,16 @@ public class EasyAI implements AIStrategy {
                 List<Card> gunzi = group.subList(0, 3);
                 if (engine.determinePlayType(gunzi) == PlayType.GUNZI) {
                     if (!isTrump && rank == Rank.ACE) {
-                        // 强副牌滚子（仅A级别很可能赢，K是分牌不适合主动领出）
+                        // 强副牌滚子（A 非分、牌力最高，很可能赢墩）
                         if (bestStrongGunzi == null || strength > bestStrongGunziStrength) {
                             bestStrongGunzi = new ArrayList<>(gunzi);
                             bestStrongGunziStrength = strength;
+                        }
+                    } else if (!isTrump && rank == Rank.KING) {
+                        // 强分牌滚子（滚K：成组极难被压，但仅残局兑现）
+                        if (bestStrongPointGunzi == null || strength > bestStrongPointGunziStrength) {
+                            bestStrongPointGunzi = new ArrayList<>(gunzi);
+                            bestStrongPointGunziStrength = strength;
                         }
                     } else if (isTrump && strength < SMALL_TRUMP_THRESHOLD) {
                         // 小主滚子（非2/非主牌级/非王的主牌，用于小掉主）
@@ -200,10 +215,16 @@ public class EasyAI implements AIStrategy {
                 List<Card> bang = group.subList(0, 2);
                 if (engine.determinePlayType(bang) == PlayType.BANG) {
                     if (!isTrump && rank == Rank.ACE) {
-                        // 强副牌棒子（仅A级别很可能赢，K是分牌不适合主动领出）
+                        // 强副牌棒子（A 非分、牌力最高，很可能赢墩）
                         if (bestStrongBang == null || strength > bestStrongBangStrength) {
                             bestStrongBang = new ArrayList<>(bang);
                             bestStrongBangStrength = strength;
+                        }
+                    } else if (!isTrump && rank == Rank.KING) {
+                        // 强分牌棒子（棒K：成组极难被压，但仅残局兑现）
+                        if (bestStrongPointBang == null || strength > bestStrongPointBangStrength) {
+                            bestStrongPointBang = new ArrayList<>(bang);
+                            bestStrongPointBangStrength = strength;
                         }
                     } else if (isTrump && strength < SMALL_TRUMP_THRESHOLD) {
                         // 小主棒子（用于小掉主）
@@ -216,16 +237,23 @@ public class EasyAI implements AIStrategy {
             }
         }
 
-        // 优先出强副牌滚子（A/K级别很可能赢墩）
+        // 优先出强副牌滚子（A 很可能赢墩且不送分）
         if (bestStrongGunzi != null && engine.isValidPlay(player.getId(), bestStrongGunzi)) {
             return bestStrongGunzi;
         }
-        // 然后是强副牌棒子
+        // 然后是强副牌棒子（A）
         if (bestStrongBang != null && engine.isValidPlay(player.getId(), bestStrongBang)) {
             return bestStrongBang;
         }
-        // 最后考虑小掉主（清理弱主牌）——仅限残局；开局/中局手牌多时不主动甩小主，避免被对手大主管上垫分
+        // 残局策略（手牌少、对手主牌多半已出）：先兑现强分牌棒/滚（K，成组几乎必赢、整组领出远胜拆单张），
+        // 再考虑小掉主清理弱主；开局/中局手牌多时一律不走，避免被对手大主管上垫分。
         if (hand.size() <= SMALL_TRUMP_LEAD_MAX_HAND) {
+            if (bestStrongPointGunzi != null && engine.isValidPlay(player.getId(), bestStrongPointGunzi)) {
+                return bestStrongPointGunzi;
+            }
+            if (bestStrongPointBang != null && engine.isValidPlay(player.getId(), bestStrongPointBang)) {
+                return bestStrongPointBang;
+            }
             if (bestSmallTrumpGunzi != null && engine.isValidPlay(player.getId(), bestSmallTrumpGunzi)) {
                 return bestSmallTrumpGunzi;
             }

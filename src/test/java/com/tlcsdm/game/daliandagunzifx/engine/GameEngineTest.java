@@ -250,6 +250,74 @@ class GameEngineTest {
     }
 
     @Test
+    void testGetCurrentTrickWinnerTracksLeaderMidTrick() {
+        engine.startNewRound();
+        engine.declareTrump(0, Suit.HEART);
+        engine.setKitty(selectNonJokerKitty(players[0], 6));
+
+        for (Player p : players) {
+            p.getHand().clear();
+        }
+        // 领出者(0)出 ♠A（副牌高张）；1 出 ♠3（主牌级，牌力 997）；2 出 ♥3（主花级，最高普通主牌 998）；3 出 ♠K（跟花，管不上）
+        Card spadeA = new Card(Suit.SPADE, Rank.ACE, 300);
+        Card spade3 = new Card(Suit.SPADE, Rank.THREE, 301);
+        Card heart3 = new Card(Suit.HEART, Rank.THREE, 302);
+        Card spadeK = new Card(Suit.SPADE, Rank.KING, 303);
+        players[0].addCards(List.of(spadeA));
+        players[1].addCards(List.of(spade3));
+        players[2].addCards(List.of(heart3));
+        players[3].addCards(List.of(spadeK));
+
+        // 本墩尚无人出牌：返回 -1
+        assertEquals(-1, engine.getCurrentTrickWinner());
+
+        engine.playCard(0, spadeA);
+        assertEquals(0, engine.getCurrentTrickWinner(), "只有领出者出牌时，领出者暂时最大");
+
+        engine.playCard(1, spade3);
+        assertEquals(1, engine.getCurrentTrickWinner(), "♠3 为主牌，应反超副牌 ♠A");
+
+        engine.playCard(2, heart3);
+        assertEquals(2, engine.getCurrentTrickWinner(), "♥3 为最高普通主牌，应再反超 ♠3");
+
+        engine.playCard(3, spadeK);
+        assertEquals(2, engine.getCurrentTrickWinner(), "♠K 跟花管不上，当前最大仍是玩家 2");
+
+        // 实时判定与最终结算口径一致
+        assertEquals(engine.getCurrentTrickWinner(), engine.evaluateTrick());
+    }
+
+    @Test
+    void testGetCurrentTrickWinnerWithNonZeroLeader() {
+        // 让玩家 2 叫主成为庄家/领出者；按出牌顺序 2 → 3 → 0 → 1
+        engine.startNewRound();
+        engine.declareTrump(2, Suit.HEART);
+        engine.setKitty(selectNonJokerKitty(players[2], 6));
+        for (Player p : players) {
+            p.getHand().clear();
+        }
+
+        Card club5 = new Card(Suit.CLUB, Rank.FIVE, 400);   // 领出副牌（分牌）
+        Card club9 = new Card(Suit.CLUB, Rank.NINE, 401);   // 跟花更大
+        Card clubK = new Card(Suit.CLUB, Rank.KING, 402);   // 跟花最大
+        Card heart4 = new Card(Suit.HEART, Rank.FOUR, 403); // 主牌，必胜
+        players[2].addCards(List.of(club5));
+        players[3].addCards(List.of(club9));
+        players[0].addCards(List.of(clubK));
+        players[1].addCards(List.of(heart4));
+
+        engine.playCard(2, club5);
+        assertEquals(2, engine.getCurrentTrickWinner());
+        engine.playCard(3, club9);
+        assertEquals(3, engine.getCurrentTrickWinner());
+        engine.playCard(0, clubK);
+        assertEquals(0, engine.getCurrentTrickWinner());
+        engine.playCard(1, heart4);
+        assertEquals(1, engine.getCurrentTrickWinner(), "主牌 ♥4 应压过所有梅花");
+        assertEquals(1, engine.evaluateTrick());
+    }
+
+    @Test
     void testBangTrickNonBangCannotWin() {
         // Issue: K+9 should NOT beat BANG Q when the follower's cards don't form a BANG
         engine.startNewRound();
