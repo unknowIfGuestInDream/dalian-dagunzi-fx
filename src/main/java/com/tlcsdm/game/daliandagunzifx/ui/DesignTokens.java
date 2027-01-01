@@ -95,6 +95,16 @@ public final class DesignTokens {
     public static final Color GOLD_BTN = rgb(0xd4af37);
     public static final Color GOLD_BTN_DOWN = rgb(0xb8962d);
     public static final Color GOLD_BTN_OVER = rgb(0xe5c040);
+
+    // ======================== "当前最大"奖章徽章（issue #221 美化：单字「大」+ 金色奖章）========================
+    /** 徽章直径（圆形奖章）。 */
+    public static final float BADGE_SIZE = 42f;
+    /** 金环宽度：外圈深金、内芯亮金，形成立体奖章层次。 */
+    public static final float BADGE_RING = 3.5f;
+    /** 徽章外圈（深金描边）。 */
+    public static final Color BADGE_RING_COLOR = rgb(0xb8962d);
+    /** 徽章内芯（亮金）。 */
+    public static final Color BADGE_FACE = rgb(0xffd700);
     public static final Color DANGER = rgb(0xcc0000);
     public static final Color DANGER_DOWN = rgb(0x990000);
     public static final Color DANGER_OVER = rgb(0xdd2222);

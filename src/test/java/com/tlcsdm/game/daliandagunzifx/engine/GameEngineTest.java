@@ -747,6 +747,48 @@ class GameEngineTest {
             "实际庄家应来自上一局赢方队伍");
     }
 
+    @Test
+    void testSettlementWritesBackLevelsIdempotently() {
+        // RULE-01/ARCH-01 收敛：结算把升级写回引擎 teamLevels，且重复结算同一局不重复升级（幂等）。
+        playFullRound(engine, players);
+        Rank[] levels = engine.getTeamLevels();
+        int before0 = levels[0].getValue();
+        int before1 = levels[1].getValue();
+
+        RoundResult result = engine.calculateRoundResult();
+        int team = result.getWinningTeam();
+        int after0 = levels[0].getValue();
+        int after1 = levels[1].getValue();
+
+        if (result.getLevelChange() > 0 && team >= 0) {
+            int expected = Math.min((team == 0 ? before0 : before1) + result.getLevelChange(),
+                Rank.TEN.getValue());
+            assertEquals(expected, team == 0 ? after0 : after1,
+                "结算应把升级按 levelChange 写回胜方 teamLevels（封顶10）");
+            int other = 1 - team;
+            assertEquals(other == 0 ? before0 : before1, other == 0 ? after0 : after1,
+                "非胜方级牌不变");
+        } else {
+            assertEquals(before0, after0, "无升级时队0级牌不变");
+            assertEquals(before1, after1, "无升级时队1级牌不变");
+        }
+
+        // 再次结算同一局：teamLevels 不应再次升级（幂等）
+        engine.calculateRoundResult();
+        assertEquals(after0, levels[0].getValue(), "重复结算不重复升级(队0)");
+        assertEquals(after1, levels[1].getValue(), "重复结算不重复升级(队1)");
+    }
+
+    @Test
+    void testResetLevelsForNewGame() {
+        // 开新游戏：双方级牌复位为 3、清除打碎10标志（封装 teamLevels，替代 UI 直接改数组）
+        assertFalse(engine.isGameWon(), "初始未打碎10");
+        engine.resetLevelsForNewGame();
+        assertEquals(Rank.THREE, engine.getTeamLevels()[0]);
+        assertEquals(Rank.THREE, engine.getTeamLevels()[1]);
+        assertFalse(engine.isGameWon());
+    }
+
     /**
      * 简单地用“首张合法牌”策略打完一整局，使局面进入 ROUND_END。
      */

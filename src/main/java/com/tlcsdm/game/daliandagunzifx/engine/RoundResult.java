@@ -55,13 +55,15 @@ public class RoundResult {
         this.lastTrickCapturedByDefender = lastTrickCapturedByDefender;
 
         if (defenderPoints < 120) {
-            // 庄家赢：基础1级 + 扣王加成（扣王成功，级数叠加给胜利方）
-            this.levelChange = 1 + kittyBloods;
+            // 庄家守住（闲家<120）→ 庄家方胜、继续坐庄。升级要求"庄家保底成功"（庄家队赢最后一墩）：
+            // 若保底失败（闲家抠底但没够120），庄家只换庄继续、不升级（issue #221 评审确认）。
             this.winningTeam = declarerTeam;
+            this.levelChange = lastTrickCapturedByDefender ? 0 : (1 + kittyBloods);
         } else {
-            // 闲家赢：基础1级 + 抠底额外1级（扣王失败，不加级）
-            this.levelChange = 1 + (lastTrickCapturedByDefender ? 1 : 0);
+            // 闲家反庄（抓分≥120）：取得坐庄权但本身不升级——各队按自己当前级牌打，
+            // 闲家打3当庄后仍打3（issue #221）。仅"抠底"额外奖励1级；扣王失败不加级。
             this.winningTeam = defenderTeam;
+            this.levelChange = lastTrickCapturedByDefender ? 1 : 0;
         }
 
         // 进贡计算：分数惩罚 + 扣王血（无论扣王成功或失败，贡始终由输方流向赢方）

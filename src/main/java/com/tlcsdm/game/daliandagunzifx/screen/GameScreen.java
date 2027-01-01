@@ -27,7 +27,10 @@
 package com.tlcsdm.game.daliandagunzifx.screen;
 
 import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -72,6 +75,7 @@ import com.tlcsdm.game.daliandagunzifx.ui.CardActor;
 import com.tlcsdm.game.daliandagunzifx.ui.DesignTokens;
 import com.tlcsdm.game.daliandagunzifx.ui.Dialogs;
 import com.tlcsdm.game.daliandagunzifx.ui.Theme;
+import com.tlcsdm.game.daliandagunzifx.ui.TrickWinnerBadge;
 import com.tlcsdm.game.daliandagunzifx.ui.UiUtils;
 
 /**
@@ -118,6 +122,9 @@ public class GameScreen extends BaseStageScreen {
     private final Group centerGroup = new Group();
     private final Group trickGroup = new Group();
     private final Group handGroup = new Group();
+    // 人类手牌的 Card→CardActor 映射：支持增量更新（复用已有 actor，只增删变化的牌），
+    // 避免每次出牌都 clearChildren() 全量重建导致手牌闪烁（ANI-02/ANI-03）。
+    private final Map<Card, CardActor> handActors = new LinkedHashMap<>();
 
     // 文本标签
     private Label statusLabel;
@@ -422,6 +429,9 @@ public class GameScreen extends BaseStageScreen {
 
         clearCenter();
         trickGroup.clearChildren();
+        // 新局开始清空手牌 actor 映射，保证发牌动画从干净状态重建（局内刷新仍走增量，不闪烁）
+        handGroup.clearChildren();
+        handActors.clear();
         actionTable.clearChildren();
         primaryBtn = null;
         updateInfoPanel();
@@ -1073,25 +1083,13 @@ public class GameScreen extends BaseStageScreen {
         clearTrick();
 
         String winner = (result.getWinningTeam() == players[0].getTeam()) ? "你的队伍" : "对方队伍";
-        String resultText = winner + "获胜！升 " + result.getLevelChange() + " 级";
+        // 闲家反庄不升级时 levelChange 为 0：提示"反庄坐庄"，避免出现"升 0 级"的歧义文案（issue #221）
+        String resultText = result.getLevelChange() > 0
+            ? winner + "获胜！升 " + result.getLevelChange() + " 级"
+            : winner + "反庄坐庄（本局不升级）";
 
-        boolean gameWon = false;
-        if (result.getWinningTeam() >= 0 && result.getLevelChange() > 0) {
-            Rank[] levels = engine.getTeamLevels();
-            int team = result.getWinningTeam();
-            int newVal = levels[team].getValue() + result.getLevelChange();
-            if (newVal > Rank.TEN.getValue()) {
-                gameWon = true;
-                levels[team] = Rank.TEN;
-            } else {
-                for (Rank r : Rank.values()) {
-                    if (r.getValue() == newVal && r != Rank.SMALL_JOKER && r != Rank.BIG_JOKER) {
-                        levels[team] = r;
-                        break;
-                    }
-                }
-            }
-        }
+        // 升级写回已由引擎 calculateRoundResult() 闭环完成（RULE-01/ARCH-01），UI 只读结算结果
+        boolean gameWon = engine.isGameWon();
 
         StringBuilder statusMsg = new StringBuilder();
         if (gameWon) {
@@ -1115,9 +1113,7 @@ public class GameScreen extends BaseStageScreen {
         actionTable.add(UiUtils.button(gameWon ? "新游戏" : "下一局", assets.getButtonStyle(), () -> {
             actionTable.clearChildren();
             if (finalGameWon) {
-                Rank[] lvls = engine.getTeamLevels();
-                lvls[0] = Rank.THREE;
-                lvls[1] = Rank.THREE;
+                engine.resetLevelsForNewGame();
             }
             startNewRound();
         })).width(140).height(48).padRight(8);
@@ -1210,8 +1206,20 @@ public class GameScreen extends BaseStageScreen {
     }
 
     private void updateHumanHand(float dealInterval) {
-        handGroup.clearChildren();
         List<Card> hand = sortForDisplay(players[0].getHand(), engine.getTrumpInfo());
+
+        // 增量更新（ANI-02/ANI-03）：复用已存在的 CardActor，只移除/新增发生变化的牌，并把全部牌
+        // 重排到目标位置。这样「AI 出牌、轮次切换、重新布局」等手牌内容不变的高频刷新不再销毁重建，
+        // 彻底消除每墩后手牌闪烁；玩家出牌时也只移除打出的那张、其余平滑就位。
+        Iterator<Map.Entry<Card, CardActor>> it = handActors.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<Card, CardActor> e = it.next();
+            if (!hand.contains(e.getKey())) {
+                e.getValue().remove();
+                it.remove();
+            }
+        }
+
         int n = hand.size();
         if (n == 0) {
             return;
@@ -1224,26 +1232,30 @@ public class GameScreen extends BaseStageScreen {
 
         for (int i = 0; i < n; i++) {
             final Card c = hand.get(i);
-            CardActor ca = new CardActor(assets, c, true);
+            CardActor ca = handActors.get(c);
+            if (ca == null) {
+                ca = new CardActor(assets, c, true);
+                ClickListener cl = new ClickListener() {
+                    @Override
+                    public void clicked(InputEvent event, float x, float y) {
+                        onHandCardClicked(c, event.getButton());
+                    }
+                };
+                cl.setButton(-1);
+                ca.addListener(cl);
+                handActors.put(c, ca);
+                handGroup.addActor(ca);
+                if (dealInterval > 0) {
+                    ca.getColor().a = 0f;
+                    ca.addAction(Actions.sequence(Actions.delay(dealInterval * i), Actions.fadeIn(0.2f)));
+                }
+            }
             boolean selected = (waitingForKitty && selectedKittyCards.contains(c))
                 || ((waitingForHumanPlay || waitingForTributeReturn) && selectedPlayCards.contains(c));
             ca.setSelected(selected);
             ca.setPosition(startX + i * step, baseY + (selected ? 20f : 0f));
-
-            ClickListener cl = new ClickListener() {
-                @Override
-                public void clicked(InputEvent event, float x, float y) {
-                    onHandCardClicked(c, event.getButton());
-                }
-            };
-            cl.setButton(-1);
-            ca.addListener(cl);
-
-            if (dealInterval > 0) {
-                ca.getColor().a = 0f;
-                ca.addAction(Actions.sequence(Actions.delay(dealInterval * i), Actions.fadeIn(0.2f)));
-            }
-            handGroup.addActor(ca);
+            // 维持从左到右的叠放次序（右侧牌压在左侧牌之上），与重建前一致
+            ca.setZIndex(i);
         }
     }
 
@@ -1342,18 +1354,12 @@ public class GameScreen extends BaseStageScreen {
     }
 
     /**
-     * 在当前墩「牌最大」的那家出牌组右下角叠加一个醒目的金色「最大」角标，便于单机玩家一眼看出
-     * 此刻哪家的牌暂时领先（issue #219）。判定由引擎 {@link GameEngine#getCurrentTrickWinner()}
-     * 给出，口径与最终赢墩完全一致。
+     * 在当前墩「牌最大」的那家出牌组右下角叠加一个醒目的金色奖章徽章（单字「大」，issue #221 美化），
+     * 便于单机玩家一眼看出此刻哪家的牌暂时领先（issue #219）。判定由引擎
+     * {@link GameEngine#getCurrentTrickWinner()} 给出，口径与最终赢墩完全一致。
      */
     private void addTrickWinnerBadge(float groupRight, float groupBottom) {
-        Table badge = new Table();
-        badge.setBackground(assets.drawable(DesignTokens.GOLD));
-        Label lbl = new Label("最大", assets.getLabelStyle());
-        lbl.setColor(DesignTokens.TRICK_WINNER_TEXT);
-        badge.add(lbl).pad(DesignTokens.SPACE_XS, DesignTokens.SPACE_S,
-            DesignTokens.SPACE_XS, DesignTokens.SPACE_S);
-        badge.pack();
+        TrickWinnerBadge badge = new TrickWinnerBadge(assets);
         // 贴在出牌组右下角并略向外探出，突出于牌面之上
         badge.setPosition(groupRight - badge.getWidth() / 2f, groupBottom - badge.getHeight() / 2f);
         trickGroup.addActor(badge);

@@ -53,9 +53,10 @@
 
 **分数判定**：
 
-- 若闲家得分 < 120 分：庄家队升级。
-- 若闲家得分 ≥ 120 分：闲家队升级（同时触发反庄，闲家变庄家）。
-- 若闲家得分 ≥ 120 分 且 最后一回合抠底：闲家在常规升级基础上，额外再升1级。
+- 若闲家得分 < 120 分 且 庄家保底（庄家或其队友赢最后一墩）：庄家队升级（基础1级 + 扣王级）。
+- 若闲家得分 < 120 分 但 保底失败（闲家抠底但没够120）：庄家只换庄、不升级。
+- 若闲家得分 ≥ 120 分：触发反庄（闲家变庄家），但**反庄本身不升级**，各队按自己当前级牌打（闲家打3当庄后仍打3，issue #221）。
+- 若闲家得分 ≥ 120 分 且 最后一回合抠底：额外再升1级（反庄本身不升级，故抠底时闲家共升1级）。
 
 **扣王加成（Joker Bonus）**：
 
@@ -79,7 +80,7 @@
 
 ## 架构设计与重构约束
 
-- **引擎为自洽聚合根**：所有规则（叫主资格、升级写回 `teamLevels`、进贡方向、活/死棒校验、计分）必须在 `engine` 内闭环，UI 只读状态、只发意图。禁止像现状那样把升级逻辑写在 UI（`GameScreen` 直接改 `engine.getTeamLevels()` 返回的可变数组，RULE-01/ARCH-01）——改到相关代码时须将其收敛回引擎（如 `applyRoundResult()`）。
+- **引擎为自洽聚合根**：所有规则（叫主资格、升级写回 `teamLevels`、进贡方向、活/死棒校验、计分）必须在 `engine` 内闭环，UI 只读状态、只发意图。升级写回已收敛进引擎唯一结算入口 `GameEngine.calculateRoundResult()`（`applyLevelUpgrade`，以 `roundResultApplied` 保证幂等），UI 只读 `isGameWon()`/`resetLevelsForNewGame()` 与结算结果、不再直接改级牌（原 RULE-01/ARCH-01「升级逻辑写在 UI」已修复）；但 `getTeamLevels()` 仍返回可变数组、`restartCurrentRound` 仍经它初始化级牌（ARCH-04 待办），勿新增经它直接改级牌的 UI 逻辑。
 - **封装**：引擎 getter（`getTeamLevels()`/`getKitty()`/`getCurrentTrickCards()`）不得返回可被外部篡改的内部可变引用（ARCH-04）；提供受控修改 API，必要时返回副本/不可变视图。
 - **先收敛规则，再拆 UI**：`GameScreen`（1527 行）承载 UI 搭建 + 布局 + 流程状态机 + 动画 + 记牌器计算（ARCH-02）。拆分前必须先「规则收敛进引擎」，否则会把规则逻辑连同 UI 一起搬运、放大回归面。目标拆分：`TableView`/`TrackerView`/`TableAnimator`/`RoundFlowController`（审计 C 节）。
 - **不引入重框架**：只用 libGDX 原生能力（Scene2D `Action`/`Table`、`Executor`、`postRunnable`）落地目标，禁止引入 ECS/DI 等重框架（「不为复杂而复杂」）。
