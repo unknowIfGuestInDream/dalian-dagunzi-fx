@@ -611,18 +611,23 @@ public class GameScreen extends BaseStageScreen {
         }
 
         if (isFirstRound) {
-            setStatus("第一局：你有大王，可亮王定庄（主牌花色将随机分配），或选择不叫");
+            setStatus("第一局：你有大王，可亮王定庄并自选主牌花色，或选择不叫");
             actionTable.clearChildren();
-            actionTable.add(UiUtils.button("亮王定庄", assets.getDangerButtonStyle(), () -> {
-                actionTable.clearChildren();
-                Suit randomSuit = engine.declareTrumpRandomSuit(0);
-                setStatus("你亮王定庄，主牌：" + randomSuit.getDisplayName());
-                updateInfoPanel();
-                updateHumanHand();
-                afterTrumpDeclared(engine.getDealerIndex());
-            })).width(130).height(44).padRight(8);
+            // 由用户根据自己的牌决定叫哪个主牌花色（不再由系统随机指定）
+            for (Suit suit : Suit.values()) {
+                final Suit s = suit;
+                actionTable.add(UiUtils.button("亮王叫" + suit.getDisplayName(),
+                    assets.getDangerButtonStyle(), () -> {
+                        actionTable.clearChildren();
+                        engine.declareTrump(0, s);
+                        setStatus("你亮王定庄，主牌：" + s.getDisplayName());
+                        updateInfoPanel();
+                        updateHumanHand();
+                        afterTrumpDeclared(engine.getDealerIndex());
+                    })).width(118).height(44).padRight(6);
+            }
             actionTable.add(UiUtils.button("不叫", assets.getButtonStyle(), this::humanPassTrump))
-                .width(100).height(44);
+                .width(90).height(44);
             layoutActionTable();
             return;
         }
@@ -730,9 +735,11 @@ public class GameScreen extends BaseStageScreen {
                     return;
                 }
                 declared[0] = true;
-                Suit randomSuit = engine.declareTrumpRandomSuit(idx);
-                setStatus(p.getName() + " 亮王定庄，随机主牌："
-                    + randomSuit.getDisplayName());
+                // 首局 AI 亮王后，由 AI 根据自己的牌选择主牌花色（不再随机指定）
+                Suit chosenSuit = firstRoundAiTrumpSuit(p);
+                engine.declareTrump(idx, chosenSuit);
+                setStatus(p.getName() + " 亮王定庄，主牌："
+                    + chosenSuit.getDisplayName());
                 updateInfoPanel();
                 updateHumanHand();
                 afterTrumpDeclared(idx);
@@ -744,6 +751,29 @@ public class GameScreen extends BaseStageScreen {
                 declareTrumpFromKittyWithDelay();
             }
         });
+    }
+
+    /**
+     * 首局 AI 亮王后，由 AI 根据自己手牌选择主牌花色（不再随机指定）：
+     * 优先选持有当前级牌的花色（借 {@link AIStrategy#chooseTrumpSuit} 按牌力取舍），
+     * 没有级牌时退回手牌最长的花色，以最大化主牌控制力。
+     */
+    private Suit firstRoundAiTrumpSuit(Player ai) {
+        Rank level = engine.getTeamLevels()[ai.getTeam()];
+        Suit chosen = aiStrategy.chooseTrumpSuit(ai, level, 1);
+        if (chosen != null) {
+            return chosen;
+        }
+        Map<Suit, Integer> counts = new EnumMap<>(Suit.class);
+        for (Card c : ai.getHand()) {
+            if (c.getSuit() != null) {
+                counts.merge(c.getSuit(), 1, Integer::sum);
+            }
+        }
+        return counts.entrySet().stream()
+            .max(Map.Entry.comparingByValue())
+            .map(Map.Entry::getKey)
+            .orElse(Suit.values()[0]);
     }
 
     private void declareTrumpFromKittyWithDelay() {
