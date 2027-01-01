@@ -572,6 +572,48 @@ class GameEngineTest {
     }
 
     @Test
+    void testCompetitiveTrumpBidByLevelCardCount() {
+        // 默认级牌为 3（两队都打3）。各家按某门持有的 3 的张数竞争抢庄，张数最多者胜。
+        players[0].addCards(List.of(
+            new Card(Suit.CLUB, Rank.THREE, 700), new Card(Suit.CLUB, Rank.THREE, 701),
+            new Card(Suit.HEART, Rank.FIVE, 702)));
+        players[1].addCards(List.of(
+            new Card(Suit.DIAMOND, Rank.THREE, 703), new Card(Suit.SPADE, Rank.NINE, 704)));
+        players[2].addCards(List.of(new Card(Suit.HEART, Rank.TEN, 705)));
+        players[3].addCards(List.of(
+            new Card(Suit.SPADE, Rank.THREE, 706), new Card(Suit.SPADE, Rank.THREE, 707),
+            new Card(Suit.SPADE, Rank.THREE, 708)));
+
+        assertArrayEquals(new int[]{Suit.CLUB.ordinal(), 2}, engine.bestTrumpBid(0));
+        assertArrayEquals(new int[]{Suit.DIAMOND.ordinal(), 1}, engine.bestTrumpBid(1));
+        assertNull(engine.bestTrumpBid(2), "无级牌者不能叫主");
+        assertArrayEquals(new int[]{Suit.SPADE.ordinal(), 3}, engine.bestTrumpBid(3));
+
+        // 张数最多者（玩家3，3 张黑桃3）抢庄成功
+        assertArrayEquals(new int[]{3, Suit.SPADE.ordinal(), 3},
+            engine.resolveCompetitiveTrumpDeclaration(new int[]{0, 1, 2, 3}));
+    }
+
+    @Test
+    void testCompetitiveTrumpTieBreaksByPriorityOrder() {
+        // 玩家0、玩家3 都持 2 张级牌(3)，平局由优先顺序靠前者（守擂者）胜
+        players[0].addCards(List.of(
+            new Card(Suit.CLUB, Rank.THREE, 700), new Card(Suit.CLUB, Rank.THREE, 701)));
+        players[3].addCards(List.of(
+            new Card(Suit.SPADE, Rank.THREE, 706), new Card(Suit.SPADE, Rank.THREE, 707)));
+
+        assertArrayEquals(new int[]{3, Suit.SPADE.ordinal(), 2},
+            engine.resolveCompetitiveTrumpDeclaration(new int[]{3, 0, 1, 2}));
+        assertArrayEquals(new int[]{0, Suit.CLUB.ordinal(), 2},
+            engine.resolveCompetitiveTrumpDeclaration(new int[]{0, 1, 2, 3}));
+
+        players[0].getHand().clear();
+        players[3].getHand().clear();
+        assertNull(engine.resolveCompetitiveTrumpDeclaration(new int[]{0, 1, 2, 3}),
+            "无人持级牌时无人可抢庄");
+    }
+
+    @Test
     void testSameCardFirstPlayedWins() {
         // Bug 3: 先出大王的人应赢，后出大王的人不应赢
         engine.startNewRound();
