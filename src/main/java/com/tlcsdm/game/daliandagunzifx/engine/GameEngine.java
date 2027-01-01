@@ -1039,32 +1039,6 @@ public class GameEngine {
         return new int[]{bestSuit, bestCount};
     }
 
-    /**
-     * 非首局竞争叫主（抢庄）：在 {@code priorityOrder} 给定的玩家中，按各自 {@link #bestTrumpBid(int)}
-     * 的级牌张数竞争——张数最多者胜，成为庄家并定该门为主；张数相同按 {@code priorityOrder} 先后由
-     * 靠前者胜（先叫者守擂，须<strong>严格更多</strong>才能抢过）。参与者都无级牌时返回 {@code null}。
-     *
-     * @param priorityOrder 参与竞争的玩家索引（按优先级从高到低排列，用于平局裁决）
-     * @return 长度为 3 的数组 {@code {winnerIndex, suit.ordinal(), count}}；无人可叫返回 {@code null}
-     */
-    public int[] resolveCompetitiveTrumpDeclaration(int[] priorityOrder) {
-        int winner = -1;
-        int winnerSuit = -1;
-        int winnerCount = 0;
-        for (int idx : priorityOrder) {
-            int[] bid = bestTrumpBid(idx);
-            if (bid != null && bid[1] > winnerCount) {
-                winner = idx;
-                winnerSuit = bid[0];
-                winnerCount = bid[1];
-            }
-        }
-        if (winner < 0) {
-            return null;
-        }
-        return new int[]{winner, winnerSuit, winnerCount};
-    }
-
     public GameEngine copy() {
         Player[] newPlayers = new Player[4];
         for (int i = 0; i < 4; i++) {

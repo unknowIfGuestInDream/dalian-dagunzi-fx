@@ -224,6 +224,51 @@ class MediumAITest {
     }
 
     @Test
+    void testSafeLeadMultiRejectsOnlyWhenHigherMatchingGroupPossible() {
+        // 组合安全性：一对红桃10（小主分牌）。除红桃J外所有更大的主牌均已打出。
+        // 场上仅剩 1 张红桃J → 单张更大牌管不住一对 → 领一对安全；剩 2 张红桃J → 可凑更大对子 → 不安全。
+        Player[] players = newPlayers();
+        GameEngine engine = newEngineWithTrump(players, Suit.HEART); // 主红桃，级3
+        Player leader = players[engine.getCurrentPlayerIndex()];
+        leader.getHand().clear();
+        Card h10a = new Card(Suit.HEART, Rank.TEN, 900);
+        Card h10b = new Card(Suit.HEART, Rank.TEN, 901);
+        leader.addCards(List.of(h10a, h10b));
+
+        // 场景一：仅剩 1 张红桃J（标记 2 张已出）
+        CardTracker oneJack = new CardTracker();
+        markAllHigherThanHeartTenExceptJack(oneJack, 2);
+        MediumAI aiOne = new MediumAI(oneJack);
+        assertTrue(aiOne.isSafeLeadMulti(leader, List.of(h10a, h10b), engine),
+            "仅剩 1 张更大主牌（红桃J）时，单张管不住一对红桃10，领一对安全");
+
+        // 场景二：剩 2 张红桃J（仅标记 1 张已出）→ 可凑更大对子管上
+        CardTracker twoJacks = new CardTracker();
+        markAllHigherThanHeartTenExceptJack(twoJacks, 1);
+        MediumAI aiTwo = new MediumAI(twoJacks);
+        assertFalse(aiTwo.isSafeLeadMulti(leader, List.of(h10a, h10b), engine),
+            "场上剩 2 张红桃J 可凑更大对子时，领一对红桃10 不安全");
+    }
+
+    /** 将所有比红桃10大的主牌标记为已打出，但红桃J 只标记 {@code jacksPlayed} 张（留下 3-jacksPlayed 张在场）。 */
+    private static void markAllHigherThanHeartTenExceptJack(CardTracker tracker, int jacksPlayed) {
+        markWholeRankPlayed(tracker, Rank.BIG_JOKER);
+        markWholeRankPlayed(tracker, Rank.SMALL_JOKER);
+        markWholeRankPlayed(tracker, Rank.TWO);
+        markWholeRankPlayed(tracker, Rank.THREE);
+        markRankPlayed(tracker, Suit.HEART, Rank.QUEEN);
+        markRankPlayed(tracker, Suit.HEART, Rank.KING);
+        markRankPlayed(tracker, Suit.HEART, Rank.ACE);
+        int marked = 0;
+        for (Card c : new java.util.ArrayList<>(tracker.getSuitRemainingCards(Suit.HEART))) {
+            if (c.getRank() == Rank.JACK && marked < jacksPlayed) {
+                tracker.cardPlayed(c, 1);
+                marked++;
+            }
+        }
+    }
+
+    @Test
     void testHardAiCashesBossWhenLeading() {
         Player[] players = newPlayers();
         GameEngine engine = newEngineWithTrump(players, Suit.HEART);

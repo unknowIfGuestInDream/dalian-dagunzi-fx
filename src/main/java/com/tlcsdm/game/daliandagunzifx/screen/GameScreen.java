@@ -324,8 +324,13 @@ public class GameScreen extends BaseStageScreen {
             float statusH = Math.min(statusLabel.getPrefHeight(), maxH);
             statusContainer.setBounds(bandLeft, top - statusH, gap, statusH);
         } else {
-            // 空档过窄（极小窗）：整行下移到工具栏与信息面板（取更靠下者）下方，此处横向无遮挡、可安全向下换行
-            float width = w - 2 * DesignTokens.SPACE_M;
+            // 空档过窄（极小窗）：整行下移到工具栏与信息面板（取更靠下者）下方。若记牌器可见（占右侧下方），
+            // 则右边界止于记牌器左缘，避免状态文字压在记牌面板上（CodeRabbit）。
+            float rightLimit = w - DesignTokens.SPACE_M;
+            if (config.isTrackerEnabled() && trackerTable.isVisible()) {
+                rightLimit = Math.min(rightLimit, trackerTable.getX() - DesignTokens.SPACE_M);
+            }
+            float width = Math.max(STATUS_MIN_BAND_WIDTH, rightLimit - DesignTokens.SPACE_M);
             statusLabel.setWidth(width);
             float statusH = statusLabel.getPrefHeight();
             float cTop = Math.min(toolbar.getY(), infoPanel.getY()) - DesignTokens.SPACE_S;
@@ -646,99 +651,91 @@ public class GameScreen extends BaseStageScreen {
             return;
         }
 
-        // 非首局：各家按自己队伍当前级牌在某门的张数竞争「抢庄」（张数多者坐庄并定该门为主）。
-        beginCompetitiveDeclaration();
+        // 非首局：庄家由上一局结果确定（庄家队赢→搭档继续坐庄；闲家≥120 反庄→闲家坐庄），
+        // 再由该确定性庄家用自己持有的当前级牌叫主（持某门级牌才能叫该门）。
+        beginNonFirstDeclaration();
     }
 
     /**
-     * 非首局「抢庄」叫主：各家按自己队伍当前级牌在某门的张数竞争，张数最多者成为庄家并定该门为主
-     * （张数相同按座位优先顺序由靠前者守擂，须严格更多才能抢过）。人类若能以足够张数胜出，可自选花色抢庄；
-     * 否则由张数最多的电脑抢庄；无人持级牌时由底牌定主。
+     * 非首局叫主：庄家由上一局结果确定（{@link GameEngine#getNextDealerIndex()}：庄家队赢→搭档继续坐庄；
+     * 闲家得分 ≥120 反庄→闲家坐庄），由该确定性庄家用自己持有的当前级牌叫主——持某门级牌才能叫该门；
+     * 一张级牌都没有则由底牌定主。庄家由分数决定、不被抢占。
      */
-    private void beginCompetitiveDeclaration() {
-        int anchor = engine.getNextDealerIndex();
-        if (anchor < 0) {
-            anchor = engine.getDealerIndex() >= 0 ? engine.getDealerIndex() : 0;
+    private void beginNonFirstDeclaration() {
+        int dealer = engine.getNextDealerIndex();
+        if (dealer < 0) {
+            dealer = engine.getDealerIndex() >= 0 ? engine.getDealerIndex() : 0;
         }
-        // 优先顺序：从上一局结果指定的"下家庄"起按座位轮转（平局靠前者守擂）
-        int[] priority = {anchor, (anchor + 1) % 4, (anchor + 2) % 4, (anchor + 3) % 4};
-        int[] aiPriority = java.util.Arrays.stream(priority).filter(i -> i != 0).toArray();
-        int[] aiBest = engine.resolveCompetitiveTrumpDeclaration(aiPriority);
-        int aiCount = aiBest == null ? 0 : aiBest[2];
-        int aiWinner = aiBest == null ? -1 : aiBest[0];
+        if (dealer == 0) {
+            beginHumanDealerDeclaration();
+        } else {
+            beginAiDealerDeclaration(dealer);
+        }
+    }
 
+    /** 非首局人类坐庄：用自己持有的当前级牌叫主（持某门级牌才能叫该门，按钮显示张数）；无级牌则底牌定主。 */
+    private void beginHumanDealerDeclaration() {
         Rank level = engine.getTeamLevels()[players[0].getTeam()];
-        Map<Suit, Integer> humanCounts = new EnumMap<>(Suit.class);
+        Map<Suit, Integer> levelCounts = new EnumMap<>(Suit.class);
         for (Card c : players[0].getHand()) {
             if (c.getRank() == level && c.getSuit() != null) {
-                humanCounts.merge(c.getSuit(), 1, Integer::sum);
+                levelCounts.merge(c.getSuit(), 1, Integer::sum);
             }
         }
-        // 人类在优先顺序中是否先于电脑胜者：先者守擂，平局也算赢
-        boolean humanBeforeAi = aiWinner < 0
-            || priorityPos(priority, 0) < priorityPos(priority, aiWinner);
-        int humanNeeded = aiCount == 0 ? 1 : (humanBeforeAi ? aiCount : aiCount + 1);
-        final int[] aiBestFinal = aiBest;
-        final int anchorFinal = anchor;
-
-        boolean humanCanWin = humanCounts.values().stream().anyMatch(c -> c >= humanNeeded);
         actionTable.clearChildren();
-        if (humanCanWin) {
-            setStatus("第 " + engine.getRoundNumber() + " 局抢庄：用你的 " + level.getDisplayName()
-                + " 叫主（同花色张数越多越能抢庄，括号内为你持有的张数），或不叫由电脑抢庄");
-            for (Suit suit : Suit.values()) {
-                int count = humanCounts.getOrDefault(suit, 0);
-                final Suit s = suit;
-                TextButton btn = new TextButton("叫" + suit.getDisplayName()
-                    + "（" + count + "张" + level.getDisplayName() + "）", assets.getButtonStyle());
-                UiUtils.onClick(btn, () -> {
-                    if (btn.isDisabled()) {
-                        return;
-                    }
-                    actionTable.clearChildren();
-                    engine.declareTrump(0, s);
-                    setStatus("你抢庄定主：" + s.getDisplayName());
-                    updateInfoPanel();
-                    updateHumanHand();
-                    afterTrumpDeclared(0);
-                });
-                btn.setDisabled(count < humanNeeded);
-                actionTable.add(btn).width(150).height(44).padRight(6);
-            }
-            actionTable.add(UiUtils.button("不叫", assets.getButtonStyle(),
-                () -> resolveAiOrKittyDeclaration(aiBestFinal, anchorFinal))).width(90).height(44);
-            layoutActionTable();
-        } else {
-            setStatus("第 " + engine.getRoundNumber() + " 局抢庄：你的级牌不足以抢庄，电脑正在抢庄...");
-            schedule(AI_BIDDING_DELAY, () -> resolveAiOrKittyDeclaration(aiBestFinal, anchorFinal));
+        boolean canDeclare = levelCounts.values().stream().anyMatch(c -> c >= 1);
+        if (!canDeclare) {
+            setStatus("你是本局庄家，但手中没有 " + level.getDisplayName() + " 级牌，由底牌确定主牌...");
+            declareTrumpFromKittyForDealer(0);
+            return;
         }
+        setStatus("你是本局庄家：用你持有的 " + level.getDisplayName()
+            + " 叫主（须持该门级牌，括号内为张数），或由底牌定主");
+        for (Suit suit : Suit.values()) {
+            int count = levelCounts.getOrDefault(suit, 0);
+            final Suit s = suit;
+            TextButton btn = new TextButton("叫" + suit.getDisplayName()
+                + "（" + count + "张" + level.getDisplayName() + "）", assets.getButtonStyle());
+            UiUtils.onClick(btn, () -> {
+                if (btn.isDisabled()) {
+                    return;
+                }
+                actionTable.clearChildren();
+                engine.declareTrump(0, s);
+                setStatus("你定主：" + s.getDisplayName());
+                updateInfoPanel();
+                updateHumanHand();
+                afterTrumpDeclared(0);
+            });
+            btn.setDisabled(count < 1);
+            actionTable.add(btn).width(150).height(44).padRight(6);
+        }
+        actionTable.add(UiUtils.button("由底牌定主", assets.getButtonStyle(), () -> {
+            actionTable.clearChildren();
+            declareTrumpFromKittyForDealer(0);
+        })).width(120).height(44);
+        layoutActionTable();
     }
 
-    /** 返回座位索引 {@code idx} 在优先顺序数组中的位置（越小越优先）。 */
-    private int priorityPos(int[] priority, int idx) {
-        for (int i = 0; i < priority.length; i++) {
-            if (priority[i] == idx) {
-                return i;
-            }
-        }
-        return priority.length;
-    }
-
-    /** 人类不叫或无法抢庄时，由张数最多的电脑抢庄；若无人持级牌则由底牌定主（庄家取优先座位）。 */
-    private void resolveAiOrKittyDeclaration(int[] aiBest, int anchor) {
+    /** 非首局 AI 坐庄：用自己持有最多的那门当前级牌叫主（{@link GameEngine#bestTrumpBid(int)}）；无级牌则底牌定主。 */
+    private void beginAiDealerDeclaration(int dealerIdx) {
+        setStatus(players[dealerIdx].getName() + " 是本局庄家，正在确定主牌...");
         actionTable.clearChildren();
-        if (aiBest != null) {
-            int winner = aiBest[0];
-            Suit suit = Suit.values()[aiBest[1]];
-            engine.declareTrump(winner, suit);
-            setStatus(players[winner].getName() + " 以 " + aiBest[2] + " 张级牌抢庄，主牌："
-                + suit.getDisplayName());
-            updateInfoPanel();
-            updateHumanHand();
-            afterTrumpDeclared(winner);
-        } else {
-            declareTrumpFromKittyForDealer(anchor);
-        }
+        schedule(AI_BIDDING_DELAY, () -> {
+            int[] bid = engine.bestTrumpBid(dealerIdx);
+            if (bid != null) {
+                Suit suit = Suit.values()[bid[0]];
+                Rank level = engine.getTeamLevels()[players[dealerIdx].getTeam()];
+                engine.declareTrump(dealerIdx, suit);
+                setStatus(players[dealerIdx].getName() + " 定主：" + suit.getDisplayName()
+                    + "（" + bid[1] + "张" + level.getDisplayName() + "）");
+                updateInfoPanel();
+                updateHumanHand();
+                afterTrumpDeclared(dealerIdx);
+            } else {
+                declareTrumpFromKittyForDealer(dealerIdx);
+            }
+        });
     }
 
     private void humanPassTrump() {
@@ -1743,6 +1740,10 @@ public class GameScreen extends BaseStageScreen {
 
     private void setStatus(String text) {
         statusLabel.setText(text);
+        // 文案变化会改变换行后的文字高度；重算状态栏布局，使裁剪容器高度随新文案更新、保持限高不越界。
+        if (viewW > 0 && viewH > 0) {
+            layoutStatusBar(viewW, viewH);
+        }
     }
 
     private void schedule(float delaySeconds, Runnable runnable) {

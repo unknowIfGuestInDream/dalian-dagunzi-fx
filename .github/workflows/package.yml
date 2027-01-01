@@ -84,12 +84,15 @@ jobs:
           cp README.md dist/
           mkdir -p dist/docs
           cp docs/规则.md dist/docs/
+          # 先打 tar 再上传：upload-artifact 的 zip 不保留 Unix 可执行位，用户解压后 start.sh / jre/bin/java
+          # 会丢失 +x 而无法直接运行；tar 会保留文件权限，用户 `tar xzf` 解压即可运行。
+          tar -czf dalian-dagunzi-${{ matrix.os }}.tar.gz -C dist .
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: dalian-dagunzi-${{ matrix.os }}
-          path: dist/
+          path: dalian-dagunzi-${{ matrix.os }}.tar.gz
           retention-days: 1
 
   package-windows:

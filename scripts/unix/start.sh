@@ -25,4 +25,11 @@ if [ ! -x "$JAVA_BIN" ]; then
   fi
 fi
 
-exec "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -jar dalian-dagunzi.jar "$@"
+# macOS 上 LWJGL/GLFW 要求 AWT/GL 在「第一线程」运行，必须加 -XstartOnFirstThread，否则闪退；
+# Linux 不需要该参数（加了反而无效）。按平台区分。
+JVM_OPTS=(--enable-native-access=ALL-UNNAMED)
+if [ "$(uname -s)" = "Darwin" ]; then
+  JVM_OPTS=(-XstartOnFirstThread "${JVM_OPTS[@]}")
+fi
+
+exec "$JAVA_BIN" "${JVM_OPTS[@]}" -jar dalian-dagunzi.jar "$@"

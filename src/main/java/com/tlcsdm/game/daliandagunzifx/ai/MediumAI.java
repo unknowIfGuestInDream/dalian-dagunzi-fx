@@ -370,18 +370,29 @@ public class MediumAI implements AIStrategy {
         if (!hasPoints) {
             return true;
         }
-        return isBossTrump(player, sample, engine);
+        // 领出组合为 N 张同型：须确认对手无法凑出「更大的同型组合」(N 张同花色同点数更大主牌)管上，
+        // 才算安全。单张领出 N=1 时退化为「没有任何更大的单张主牌」。
+        return isBossTrumpForGroup(player, sample, engine, leadMulti.size());
     }
 
     /**
-     * 借助记牌器判断某张主牌是否为「绝对赢张主牌」：场上（未打出、且不在自己手中）没有任何主牌比它大。
-     * <p>
-     * 用于只能领主牌时优先领出对手——<strong>包括最后出牌的末家</strong>——都无法管上的最小主牌，
-     * 稳赢此墩、逼出对手主牌，而非盲目甩小主被 2/主牌级/王 管上倒送分（回应 issue #219
-     * 「掉主没考虑末家会出 2、3、王」）。对全场所有未知主牌保守取「威胁」，故只在真正不可被压时才返回
-     * {@code true}，不会误判为可赢。
+     * 单张版「绝对赢张主牌」判断（{@code groupSize == 1}）：场上（未打出、不在自己手中）没有任何更大的单张主牌。
+     * 用于被迫只能领单张主牌时，领出对手（含末家）都无法管上的最小主牌，稳赢并逼出对手主牌。
      */
     private boolean isBossTrump(Player player, Card card, GameEngine engine) {
+        return isBossTrumpForGroup(player, card, engine, 1);
+    }
+
+    /**
+     * 借助记牌器判断以 {@code card} 为代表的 {@code groupSize} 张同型主牌领出是否为「绝对赢张」：
+     * 统计场上（未打出、不在自己手中）每个<strong>更大的主牌 (花色,点数)</strong> 的剩余张数，
+     * 只要某一 (花色,点数) 的剩余张数 ≥ {@code groupSize}（对手足以凑出更大的同型组合），即非绝对赢张。
+     * <p>
+     * 对单张领出（{@code groupSize == 1}）等价于「存在任一更大单张主牌即非赢张」；对棒/滚领出则要求对手能凑出
+     * <strong>更大的同型棒/滚</strong>——一张更大的单张并不能管住一对/一滚（回应 CodeRabbit：组合安全性）。
+     * 对全场所有未知主牌保守取威胁，故只在真正不可被压时才返回 {@code true}，不会误判为可赢。
+     */
+    private boolean isBossTrumpForGroup(Player player, Card card, GameEngine engine, int groupSize) {
         TrumpInfo trumpInfo = engine.getTrumpInfo();
         int strength = trumpInfo.getCardStrength(card);
         List<Card> candidates = new ArrayList<>();
@@ -392,6 +403,8 @@ public class MediumAI implements AIStrategy {
         if (trumpInfo.getTrumpSuit() != null) {
             candidates.addAll(cardTracker.getSuitRemainingCards(trumpInfo.getTrumpSuit()));
         }
+        // 先按 id 去重（同一张牌可能同时出现在点数/花色两份剩余列表里），再按 (花色,点数) 统计剩余张数
+        Set<Card> uniqueHigher = new HashSet<>();
         for (Card c : candidates) {
             if (!trumpInfo.isTrump(c)) {
                 continue;
@@ -401,6 +414,16 @@ public class MediumAI implements AIStrategy {
                 continue;
             }
             if (trumpInfo.getCardStrength(c) > strength) {
+                uniqueHigher.add(c);
+            }
+        }
+        Map<String, Integer> higherCounts = new HashMap<>();
+        for (Card c : uniqueHigher) {
+            String key = (c.getSuit() == null ? "JOKER" : c.getSuit().name()) + "_" + c.getRank().name();
+            higherCounts.merge(key, 1, Integer::sum);
+        }
+        for (int cnt : higherCounts.values()) {
+            if (cnt >= groupSize) {
                 return false;
             }
         }

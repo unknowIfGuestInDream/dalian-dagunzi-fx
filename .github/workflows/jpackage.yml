@@ -181,6 +181,11 @@ jobs:
         run: |
           # 产出便携 app-image：一个「解压即运行」的应用目录（含启动器 + 运行时），而非需要安装的
           # 安装包（.deb/.dmg）。用户下载 artifact 后解压，直接运行目录内的启动器即可（issue #219）。
+          # macOS 上 LWJGL/GLFW 须在第一线程运行，必须加 -XstartOnFirstThread，否则启动即闪退；Linux 不需要。
+          EXTRA_JAVA_OPTS=()
+          if [ "${{ matrix.platform }}" = "macos" ]; then
+            EXTRA_JAVA_OPTS+=(--java-options "-XstartOnFirstThread")
+          fi
           jpackage \
             --type app-image \
             --name "大连打滚子" \
@@ -192,7 +197,8 @@ jobs:
             --description "大连打滚子纸牌游戏" \
             --vendor "tlcsdm" \
             --java-options "-Dfile.encoding=UTF-8" \
-            --java-options "--enable-native-access=ALL-UNNAMED"
+            --java-options "--enable-native-access=ALL-UNNAMED" \
+            "${EXTRA_JAVA_OPTS[@]}"
 
       # Windows 下 jpackage.exe 的 JDK 启动器用 JLI_CmdToArgs 以 ANSI 代码页(CP_ACP)
       # 解析命令行；英文语系 runner 的 ACP 为 windows-1252 无法表示中文，`--name
@@ -278,7 +284,6 @@ jobs:
         shell: bash
         run: |
           # app-image 是一个目录（Windows/Linux 为 <name>/，macOS 为 <name>.app）。
-          # 直接作为 artifact 上传，upload-artifact 会自动打成 zip；用户解压后运行目录内启动器即可。
           if [ -z "$(ls -A dist 2>/dev/null)" ]; then
             echo "::error::未在 dist/ 找到 ${{ matrix.platform }} 的 app-image 便携产物"
             exit 1
@@ -286,7 +291,24 @@ jobs:
           echo "dist 内容："
           ls -la dist
 
-      - name: Upload artifact
+      - name: Archive app-image (Unix)
+        if: matrix.platform != 'windows'
+        shell: bash
+        run: |
+          # Unix 先打 tar 再上传：upload-artifact 的 zip 不保留可执行位，用户解压后启动器/ jre/bin 会丢失
+          # +x 而无法运行；tar 保留文件权限，用户 `tar xzf` 解压即可运行（Windows 不受此影响，保持直传）。
+          tar -czf dalian-dagunzi-jpackage-${{ matrix.os }}.tar.gz -C dist .
+
+      - name: Upload artifact (Unix)
+        if: matrix.platform != 'windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dalian-dagunzi-jpackage-${{ matrix.os }}
+          path: dalian-dagunzi-jpackage-${{ matrix.os }}.tar.gz
+          retention-days: 7
+
+      - name: Upload artifact (Windows)
+        if: matrix.platform == 'windows'
         uses: actions/upload-artifact@v7
         with:
           name: dalian-dagunzi-jpackage-${{ matrix.os }}
