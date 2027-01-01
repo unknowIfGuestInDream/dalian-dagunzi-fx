@@ -588,6 +588,15 @@ class GameEngineTest {
         assertArrayEquals(new int[]{Suit.DIAMOND.ordinal(), 1}, engine.bestTrumpBid(1));
         assertNull(engine.bestTrumpBid(2), "无级牌者不能叫主");
         assertArrayEquals(new int[]{Suit.SPADE.ordinal(), 3}, engine.bestTrumpBid(3));
+
+        // 叫主资格（各花色级牌张数）由引擎统一提供，UI/AI 复用
+        int[] elig0 = engine.trumpEligibilityBySuit(0);
+        assertEquals(2, elig0[Suit.CLUB.ordinal()]);
+        assertEquals(0, elig0[Suit.SPADE.ordinal()]);
+        assertTrue(engine.canDeclareTrumpSuit(0, Suit.CLUB), "持梅花3 可叫梅花");
+        assertFalse(engine.canDeclareTrumpSuit(0, Suit.SPADE), "不持黑桃3 不可叫黑桃");
+        assertFalse(engine.canDeclareTrumpSuit(2, Suit.HEART), "玩家2 无任何级牌，不可叫主");
+        assertFalse(engine.canDeclareTrumpSuit(0, null), "花色为空时不可叫主");
     }
 
     @Test

@@ -27,9 +27,7 @@
 package com.tlcsdm.game.daliandagunzifx.screen;
 
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -243,6 +241,11 @@ public class GameScreen extends BaseStageScreen {
             trackerToggleBtn.setText(trackerToggleText());
         }
         updateTrackerPanel();
+        // 记牌器显隐会改变右侧可用空间，重算状态栏布局——窄屏兜底时状态栏右界依赖记牌器的可见性/位置
+        // （CodeRabbit）。updateTrackerPanel 两个分支都已定稿可见性/位置，故在其后统一重算。
+        if (viewW > 0 && viewH > 0) {
+            layoutStatusBar(viewW, viewH);
+        }
     }
 
     private void buildToolbar() {
@@ -673,17 +676,13 @@ public class GameScreen extends BaseStageScreen {
         }
     }
 
-    /** 非首局人类坐庄：用自己持有的当前级牌叫主（持某门级牌才能叫该门，按钮显示张数）；无级牌则底牌定主。 */
+    /** 非首局人类坐庄：用自己持有的当前级牌叫主（资格/张数由引擎 {@link GameEngine#trumpEligibilityBySuit(int)} 提供）；无级牌则底牌定主。 */
     private void beginHumanDealerDeclaration() {
         Rank level = engine.getTeamLevels()[players[0].getTeam()];
-        Map<Suit, Integer> levelCounts = new EnumMap<>(Suit.class);
-        for (Card c : players[0].getHand()) {
-            if (c.getRank() == level && c.getSuit() != null) {
-                levelCounts.merge(c.getSuit(), 1, Integer::sum);
-            }
-        }
+        // 叫主资格（各花色持有的级牌张数）由引擎统一提供，UI 仅负责展示与提交选择
+        int[] counts = engine.trumpEligibilityBySuit(0);
         actionTable.clearChildren();
-        boolean canDeclare = levelCounts.values().stream().anyMatch(c -> c >= 1);
+        boolean canDeclare = java.util.Arrays.stream(counts).anyMatch(c -> c >= 1);
         if (!canDeclare) {
             setStatus("你是本局庄家，但手中没有 " + level.getDisplayName() + " 级牌，由底牌确定主牌...");
             declareTrumpFromKittyForDealer(0);
@@ -692,12 +691,13 @@ public class GameScreen extends BaseStageScreen {
         setStatus("你是本局庄家：用你持有的 " + level.getDisplayName()
             + " 叫主（须持该门级牌，括号内为张数），或由底牌定主");
         for (Suit suit : Suit.values()) {
-            int count = levelCounts.getOrDefault(suit, 0);
+            int count = counts[suit.ordinal()];
             final Suit s = suit;
             TextButton btn = new TextButton("叫" + suit.getDisplayName()
                 + "（" + count + "张" + level.getDisplayName() + "）", assets.getButtonStyle());
             UiUtils.onClick(btn, () -> {
-                if (btn.isDisabled()) {
+                // 提交叫主意图时，资格由引擎校验（须持该门级牌），与按钮禁用同源、双保险
+                if (btn.isDisabled() || !engine.canDeclareTrumpSuit(0, s)) {
                     return;
                 }
                 actionTable.clearChildren();

@@ -1011,13 +1011,14 @@ public class GameEngine {
     }
 
     /**
-     * 非首局竞争叫主（抢庄）用：统计某玩家以<strong>自己队伍当前级牌</strong>能叫出的「最硬」花色与张数——
-     * 取该玩家在某一花色持有的当前级牌张数最多者作为其叫牌。无任何级牌时返回 {@code null}。
+     * 非首局叫主资格（引擎闭环）：统计某玩家以<strong>自己队伍当前级牌</strong>在各花色持有的张数，
+     * 返回按 {@link Suit#ordinal()} 索引的计数数组。某花色计数 ≥1 即「持该门级牌、有资格叫该门作主」。
+     * UI 与 AI 均复用此方法作为叫主资格的唯一来源。
      *
      * @param playerIndex 玩家索引（0-3）
-     * @return 长度为 2 的数组 {@code {suit.ordinal(), count}}；无级牌返回 {@code null}
+     * @return 长度为花色数的计数数组（按 {@link Suit#ordinal()}）
      */
-    public int[] bestTrumpBid(int playerIndex) {
+    public int[] trumpEligibilityBySuit(int playerIndex) {
         Rank level = teamLevels[players[playerIndex].getTeam()];
         int[] counts = new int[Suit.values().length];
         for (Card card : players[playerIndex].getHand()) {
@@ -1025,6 +1026,26 @@ public class GameEngine {
                 counts[card.getSuit().ordinal()]++;
             }
         }
+        return counts;
+    }
+
+    /**
+     * 非首局叫主资格校验：某玩家是否持有 {@code suit} 花色的当前级牌（≥1 张），从而有资格叫该门作主。
+     * 处理叫主意图时据此校验玩家所选花色的合法性，与 {@link #trumpEligibilityBySuit(int)} 同源。
+     */
+    public boolean canDeclareTrumpSuit(int playerIndex, Suit suit) {
+        return suit != null && trumpEligibilityBySuit(playerIndex)[suit.ordinal()] >= 1;
+    }
+
+    /**
+     * 非首局叫主用：返回某玩家用自己队伍当前级牌能叫出的「最硬」花色与张数——取持有级牌张数最多的那门。
+     * 与 {@link #trumpEligibilityBySuit(int)} 同源。无任何级牌时返回 {@code null}。
+     *
+     * @param playerIndex 玩家索引（0-3）
+     * @return 长度为 2 的数组 {@code {suit.ordinal(), count}}；无级牌返回 {@code null}
+     */
+    public int[] bestTrumpBid(int playerIndex) {
+        int[] counts = trumpEligibilityBySuit(playerIndex);
         int bestSuit = -1;
         int bestCount = 0;
         for (int i = 0; i < counts.length; i++) {
