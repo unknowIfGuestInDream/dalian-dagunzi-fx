@@ -45,7 +45,8 @@ class RoundResultTest {
         RoundResult result = new RoundResult(150, 0);
         assertFalse(result.isDeclarerWins());
         assertEquals(1, result.getWinningTeam());
-        assertEquals(1, result.getLevelChange());
+        // 闲家反庄但不升级（各队打自己的级牌，issue #221）
+        assertEquals(0, result.getLevelChange());
     }
 
     @Test
@@ -60,15 +61,15 @@ class RoundResultTest {
         assertTrue(r119.isDeclarerWins());
         assertEquals(1, r119.getLevelChange());
 
-        // >=120: defender wins, base +1
+        // >=120: 闲家反庄但不升级（issue #221）
         RoundResult r120 = new RoundResult(120, 0);
         assertFalse(r120.isDeclarerWins());
-        assertEquals(1, r120.getLevelChange());
+        assertEquals(0, r120.getLevelChange());
         assertEquals(1, r120.getWinningTeam());
 
         RoundResult r200 = new RoundResult(200, 0);
         assertFalse(r200.isDeclarerWins());
-        assertEquals(1, r200.getLevelChange());
+        assertEquals(0, r200.getLevelChange());
         assertEquals(1, r200.getWinningTeam());
     }
 
@@ -90,34 +91,34 @@ class RoundResultTest {
 
     @Test
     void testLevelChangeDefenderWinsNoJokerBonus() {
-        // 闲家赢 + 扣王失败：不加级，只有基础1级
+        // 闲家反庄（扣王失败）：不加级，反庄本身也不升级 → 0级
         RoundResult r120_2bloods = new RoundResult(120, 0, 2);
         assertFalse(r120_2bloods.isDeclarerWins());
-        assertEquals(1, r120_2bloods.getLevelChange());
+        assertEquals(0, r120_2bloods.getLevelChange());
 
-        // 闲家赢 + 扣王失败 + 抠底：基础1级 + 抠底1级 = 2级
+        // 闲家反庄（扣王失败）+ 抠底：反庄不升级(0) + 抠底1级 = 1级
         RoundResult r120_2bloods_kouDi = new RoundResult(120, 0, 2, true);
-        assertEquals(2, r120_2bloods_kouDi.getLevelChange());
+        assertEquals(1, r120_2bloods_kouDi.getLevelChange());
     }
 
     @Test
     void testLevelChangeWithKouDi() {
-        // 闲家赢 + 抠底：基础1级 + 额外1级 = 2级
+        // 闲家反庄 + 抠底：反庄不升级(0) + 抠底1级 = 1级
         RoundResult rKouDi = new RoundResult(130, 0, 0, true);
         assertFalse(rKouDi.isDeclarerWins());
-        assertEquals(2, rKouDi.getLevelChange());
+        assertEquals(1, rKouDi.getLevelChange());
 
-        // 闲家赢 + 无抠底：基础1级
+        // 闲家反庄 + 无抠底：不升级，0级
         RoundResult rNoKouDi = new RoundResult(130, 0, 0, false);
-        assertEquals(1, rNoKouDi.getLevelChange());
+        assertEquals(0, rNoKouDi.getLevelChange());
     }
 
     @Test
     void testBoundary() {
-        // Exactly at 120: defender wins
+        // Exactly at 120: 闲家反庄坐庄但不升级
         RoundResult result = new RoundResult(120, 0);
         assertFalse(result.isDeclarerWins());
-        assertEquals(1, result.getLevelChange());
+        assertEquals(0, result.getLevelChange());
         assertEquals(1, result.getWinningTeam());
     }
 
@@ -194,10 +195,10 @@ class RoundResultTest {
         assertEquals(3, success.getLevelChange());   // 1 + 2 级
         assertEquals(2, success.getTributeCount());   // 分数惩罚 0 + 扣王血 2，庄家对门收贡
 
-        // 扣王失败（闲家 125 分）：不加扣王级，仅进贡扣王血
+        // 扣王失败（闲家 125 分）：反庄不升级、扣王失败也不加级，仅进贡扣王血
         RoundResult failure = new RoundResult(125, 0, 2);
         assertFalse(failure.isDeclarerWins());
-        assertEquals(1, failure.getLevelChange());    // 仅基础 1 级，扣王失败不加级
+        assertEquals(0, failure.getLevelChange());    // 反庄不升级(0) + 扣王失败不加级
         assertEquals(2, failure.getTributeCount());   // 分数惩罚 0 + 扣王血 2
     }
 }

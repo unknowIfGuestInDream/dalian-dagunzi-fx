@@ -72,6 +72,16 @@ class DesignTokensTest {
     }
 
     @Test
+    void testTrickWinnerBadgeTokens() {
+        // issue #221：「当前最大」奖章徽章——直径为正、金环宽度不超过半径（内芯可见）、金色不透明
+        assertTrue(DesignTokens.BADGE_SIZE > 0, "徽章直径必须为正");
+        assertTrue(DesignTokens.BADGE_RING > 0 && DesignTokens.BADGE_RING < DesignTokens.BADGE_SIZE / 2f,
+            "金环宽度应为正且小于半径，内芯才可见");
+        assertEquals(1f, DesignTokens.BADGE_RING_COLOR.a, 1e-6, "徽章外圈应不透明");
+        assertEquals(1f, DesignTokens.BADGE_FACE.a, 1e-6, "徽章内芯应不透明");
+    }
+
+    @Test
     void testRgbParsesOpaqueColor() {
         Color gold = DesignTokens.rgb(0xffd700);
         assertEquals(1f, gold.r, 1e-6, "红色分量 0xff → 1.0");

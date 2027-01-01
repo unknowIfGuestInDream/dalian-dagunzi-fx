@@ -59,8 +59,9 @@ public class RoundResult {
             this.levelChange = 1 + kittyBloods;
             this.winningTeam = declarerTeam;
         } else {
-            // 闲家赢：基础1级 + 抠底额外1级（扣王失败，不加级）
-            this.levelChange = 1 + (lastTrickCapturedByDefender ? 1 : 0);
+            // 闲家反庄（抓分≥120）：取得坐庄权但本身不升级——各队按自己当前级牌打，
+            // 闲家打3当庄后仍打3，不跟随庄家级别（issue #221）。仅"抠底"额外奖励1级；扣王失败同样不加级。
+            this.levelChange = (lastTrickCapturedByDefender ? 1 : 0);
             this.winningTeam = defenderTeam;
         }
 

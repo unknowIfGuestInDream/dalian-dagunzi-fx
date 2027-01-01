@@ -79,6 +79,8 @@ public final class Assets implements Disposable {
     // 故改为用纹理绘制，彻底摆脱对字体字形覆盖的依赖。
     private final EnumMap<Suit, Texture> suitTextures = new EnumMap<>(Suit.class);
     private Texture jokerStar;
+    // 程序化绘制的实心圆纹理（白色，绘制时按需着色），用于「当前最大」奖章徽章等圆形元素。
+    private Texture disc;
 
     private Label.LabelStyle labelStyle;
     private Label.LabelStyle labelStyleSmall;
@@ -240,6 +242,7 @@ public final class Assets implements Disposable {
         suitTextures.put(Suit.DIAMOND, symbolTexture(this::drawDiamond));
         suitTextures.put(Suit.CLUB, symbolTexture(this::drawClub));
         jokerStar = symbolTexture(this::drawStar);
+        disc = symbolTexture(this::drawDisc);
     }
 
     private interface PixmapShape {
@@ -304,6 +307,10 @@ public final class Assets implements Disposable {
         }
     }
 
+    private void drawDisc(Pixmap pm) {
+        pm.fillCircle(SYMBOL_SIZE / 2, SYMBOL_SIZE / 2, SYMBOL_SIZE / 2 - 2);
+    }
+
     /** 花色符号纹理（白色，绘制时按需着色）。 */
     public Texture getSuitTexture(Suit suit) {
         return suitTextures.get(suit);
@@ -312,6 +319,11 @@ public final class Assets implements Disposable {
     /** 王牌中央使用的星形符号纹理（白色，绘制时按需着色）。 */
     public Texture getJokerStarTexture() {
         return jokerStar;
+    }
+
+    /** 实心圆纹理（白色，绘制时按需着色），用于圆形徽章等。 */
+    public Texture getDiscTexture() {
+        return disc;
     }
 
     /** 以指定颜色着色的 1x1 纹理 Drawable，用于填充矩形背景。 */
@@ -399,6 +411,9 @@ public final class Assets implements Disposable {
         suitTextures.clear();
         if (jokerStar != null) {
             jokerStar.dispose();
+        }
+        if (disc != null) {
+            disc.dispose();
         }
     }
 

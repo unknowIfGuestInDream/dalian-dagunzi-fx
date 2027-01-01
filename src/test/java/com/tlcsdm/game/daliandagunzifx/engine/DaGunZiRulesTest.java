@@ -233,7 +233,7 @@ class DaGunZiRulesTest {
     }
 
     @Nested
-    @DisplayName("升级（规则：闲家<120庄家升级；≥120闲家升级反庄；≥120且抠底额外+1）")
+    @DisplayName("升级（规则：闲家<120庄家升级；≥120闲家反庄但不升级；≥120且抠底额外+1）")
     class UpgradeRules {
 
         @Test
@@ -246,20 +246,20 @@ class DaGunZiRulesTest {
         }
 
         @Test
-        @DisplayName("闲家≥120：闲家队升级（反庄）")
-        void testDefenderUpgradesWhenAtLeast120() {
+        @DisplayName("闲家≥120：闲家反庄坐庄但本身不升级（各队打自己的级牌，issue #221）")
+        void testDefenderReversesButDoesNotUpgrade() {
             RoundResult r = new RoundResult(120, 0);
             assertFalse(r.isDeclarerWins());
-            assertEquals(1, r.getWinningTeam(), "闲家队(1)获胜");
-            assertEquals(1, r.getLevelChange(), "闲家升1级");
+            assertEquals(1, r.getWinningTeam(), "闲家队(1)反庄坐庄");
+            assertEquals(0, r.getLevelChange(), "反庄不升级，闲家保持原级");
         }
 
         @Test
-        @DisplayName("闲家≥120且抠底：闲家在常规基础上额外再升1级")
+        @DisplayName("闲家≥120且抠底：在反庄(不升级)基础上额外再升1级")
         void testDefenderExtraUpgradeOnKouDi() {
             RoundResult r = new RoundResult(120, 0, 0, true);
             assertEquals(1, r.getWinningTeam());
-            assertEquals(2, r.getLevelChange(), "抠底额外+1，共升2级");
+            assertEquals(1, r.getLevelChange(), "反庄不升级(0) + 抠底额外1级 = 1级");
         }
     }
 
@@ -297,7 +297,7 @@ class DaGunZiRulesTest {
         void testKouWangFailureNoUpgradeButTribute() {
             RoundResult rBig = new RoundResult(120, 0, 2); // 扣大王2血，闲家120分
             assertFalse(rBig.isDeclarerWins(), "扣王失败，闲家赢");
-            assertEquals(1, rBig.getLevelChange(), "扣王失败不加级，仅基础1级");
+            assertEquals(0, rBig.getLevelChange(), "反庄不升级且扣王失败不加级，共0级");
             assertEquals(2, rBig.getTributeCount(), "扣大王失败进2贡");
 
             RoundResult rSmall = new RoundResult(120, 0, 1); // 扣小王1血
