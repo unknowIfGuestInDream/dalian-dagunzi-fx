@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 unknowIfGuestInDream.
+ * Copyright (c) 2027 unknowIfGuestInDream.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -247,6 +247,74 @@ class GameEngineTest {
         int winner = engine.evaluateTrick();
         // Player 2 played trump, should win
         assertEquals(2, winner);
+    }
+
+    @Test
+    void testGetCurrentTrickWinnerTracksLeaderMidTrick() {
+        engine.startNewRound();
+        engine.declareTrump(0, Suit.HEART);
+        engine.setKitty(selectNonJokerKitty(players[0], 6));
+
+        for (Player p : players) {
+            p.getHand().clear();
+        }
+        // 领出者(0)出 ♠A（副牌高张）；1 出 ♠3（主牌级，牌力 997）；2 出 ♥3（主花级，最高普通主牌 998）；3 出 ♠K（跟花，管不上）
+        Card spadeA = new Card(Suit.SPADE, Rank.ACE, 300);
+        Card spade3 = new Card(Suit.SPADE, Rank.THREE, 301);
+        Card heart3 = new Card(Suit.HEART, Rank.THREE, 302);
+        Card spadeK = new Card(Suit.SPADE, Rank.KING, 303);
+        players[0].addCards(List.of(spadeA));
+        players[1].addCards(List.of(spade3));
+        players[2].addCards(List.of(heart3));
+        players[3].addCards(List.of(spadeK));
+
+        // 本墩尚无人出牌：返回 -1
+        assertEquals(-1, engine.getCurrentTrickWinner());
+
+        engine.playCard(0, spadeA);
+        assertEquals(0, engine.getCurrentTrickWinner(), "只有领出者出牌时，领出者暂时最大");
+
+        engine.playCard(1, spade3);
+        assertEquals(1, engine.getCurrentTrickWinner(), "♠3 为主牌，应反超副牌 ♠A");
+
+        engine.playCard(2, heart3);
+        assertEquals(2, engine.getCurrentTrickWinner(), "♥3 为最高普通主牌，应再反超 ♠3");
+
+        engine.playCard(3, spadeK);
+        assertEquals(2, engine.getCurrentTrickWinner(), "♠K 跟花管不上，当前最大仍是玩家 2");
+
+        // 实时判定与最终结算口径一致
+        assertEquals(engine.getCurrentTrickWinner(), engine.evaluateTrick());
+    }
+
+    @Test
+    void testGetCurrentTrickWinnerWithNonZeroLeader() {
+        // 让玩家 2 叫主成为庄家/领出者；按出牌顺序 2 → 3 → 0 → 1
+        engine.startNewRound();
+        engine.declareTrump(2, Suit.HEART);
+        engine.setKitty(selectNonJokerKitty(players[2], 6));
+        for (Player p : players) {
+            p.getHand().clear();
+        }
+
+        Card club5 = new Card(Suit.CLUB, Rank.FIVE, 400);   // 领出副牌（分牌）
+        Card club9 = new Card(Suit.CLUB, Rank.NINE, 401);   // 跟花更大
+        Card clubK = new Card(Suit.CLUB, Rank.KING, 402);   // 跟花最大
+        Card heart4 = new Card(Suit.HEART, Rank.FOUR, 403); // 主牌，必胜
+        players[2].addCards(List.of(club5));
+        players[3].addCards(List.of(club9));
+        players[0].addCards(List.of(clubK));
+        players[1].addCards(List.of(heart4));
+
+        engine.playCard(2, club5);
+        assertEquals(2, engine.getCurrentTrickWinner());
+        engine.playCard(3, club9);
+        assertEquals(3, engine.getCurrentTrickWinner());
+        engine.playCard(0, clubK);
+        assertEquals(0, engine.getCurrentTrickWinner());
+        engine.playCard(1, heart4);
+        assertEquals(1, engine.getCurrentTrickWinner(), "主牌 ♥4 应压过所有梅花");
+        assertEquals(1, engine.evaluateTrick());
     }
 
     @Test
@@ -501,6 +569,34 @@ class GameEngineTest {
         assertEquals(1, engine.getDealerIndex());
         // Dealer should have 45 cards (39 + 6 kitty)
         assertEquals(45, players[1].getHand().size());
+    }
+
+    @Test
+    void testCompetitiveTrumpBidByLevelCardCount() {
+        // 默认级牌为 3（两队都打3）。bestTrumpBid 返回某玩家用本队级牌能叫出的最硬花色与张数。
+        players[0].addCards(List.of(
+            new Card(Suit.CLUB, Rank.THREE, 700), new Card(Suit.CLUB, Rank.THREE, 701),
+            new Card(Suit.HEART, Rank.FIVE, 702)));
+        players[1].addCards(List.of(
+            new Card(Suit.DIAMOND, Rank.THREE, 703), new Card(Suit.SPADE, Rank.NINE, 704)));
+        players[2].addCards(List.of(new Card(Suit.HEART, Rank.TEN, 705)));
+        players[3].addCards(List.of(
+            new Card(Suit.SPADE, Rank.THREE, 706), new Card(Suit.SPADE, Rank.THREE, 707),
+            new Card(Suit.SPADE, Rank.THREE, 708)));
+
+        assertArrayEquals(new int[]{Suit.CLUB.ordinal(), 2}, engine.bestTrumpBid(0));
+        assertArrayEquals(new int[]{Suit.DIAMOND.ordinal(), 1}, engine.bestTrumpBid(1));
+        assertNull(engine.bestTrumpBid(2), "无级牌者不能叫主");
+        assertArrayEquals(new int[]{Suit.SPADE.ordinal(), 3}, engine.bestTrumpBid(3));
+
+        // 叫主资格（各花色级牌张数）由引擎统一提供，UI/AI 复用
+        int[] elig0 = engine.trumpEligibilityBySuit(0);
+        assertEquals(2, elig0[Suit.CLUB.ordinal()]);
+        assertEquals(0, elig0[Suit.SPADE.ordinal()]);
+        assertTrue(engine.canDeclareTrumpSuit(0, Suit.CLUB), "持梅花3 可叫梅花");
+        assertFalse(engine.canDeclareTrumpSuit(0, Suit.SPADE), "不持黑桃3 不可叫黑桃");
+        assertFalse(engine.canDeclareTrumpSuit(2, Suit.HEART), "玩家2 无任何级牌，不可叫主");
+        assertFalse(engine.canDeclareTrumpSuit(0, null), "花色为空时不可叫主");
     }
 
     @Test

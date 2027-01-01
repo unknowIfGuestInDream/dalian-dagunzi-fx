@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 unknowIfGuestInDream.
+ * Copyright (c) 2027 unknowIfGuestInDream.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -755,11 +755,17 @@ public class GameEngine {
         }
     }
 
-    public int evaluateTrick() {
-        if (trickCardsPlayed != 4) {
-            throw new IllegalStateException("Trick is not complete");
-        }
-
+    /**
+     * 计算当前墩中暂时赢牌（牌最大）的玩家索引，仅依据<strong>已经出牌</strong>的前
+     * {@code playsToConsider} 家判断（从领出者起按出牌顺序）。同牌力时先出者占先；对
+     * BANG/GUNZI 墩，只有同牌型的合法跟牌才参与比较。供 {@link #evaluateTrick()}（传 4）
+     * 与 {@link #getCurrentTrickWinner()}（传已出牌家数）复用，确保"实时最大"提示与最终
+     * 结算的判定口径完全一致。
+     *
+     * @param playsToConsider 从领出者起、按出牌顺序纳入比较的出牌家数（1..4）
+     * @return 暂时赢牌的玩家索引
+     */
+    private int computeTrickWinner(int playsToConsider) {
         List<Card> leadCards = currentTrickCards[currentTrickLeader];
         Card leadCard = leadCards.get(0);
         Suit leadSuit = trumpInfo.getEffectiveSuit(leadCard);
@@ -768,9 +774,12 @@ public class GameEngine {
         int highestStrength = -1;
 
         // 从领出者开始按出牌顺序遍历，确保同牌力时先出者赢
-        for (int offset = 0; offset < 4; offset++) {
+        for (int offset = 0; offset < playsToConsider; offset++) {
             int i = (currentTrickLeader + offset) % 4;
             List<Card> playerCards = currentTrickCards[i];
+            if (playerCards == null || playerCards.isEmpty()) {
+                continue;
+            }
 
             // For BANG/GUNZI tricks, only a valid matching play can compete
             if (currentTrickPlayType == PlayType.BANG || currentTrickPlayType == PlayType.GUNZI) {
@@ -807,6 +816,28 @@ public class GameEngine {
                 winnerIndex = i;
             }
         }
+        return winnerIndex;
+    }
+
+    /**
+     * 返回当前（可能未完成的）一墩中暂时赢牌（牌最大）的玩家索引；本墩尚无人出牌时返回 {@code -1}。
+     * 供 UI 在出牌过程中实时提示"当前哪家的牌最大"，判定口径与 {@link #evaluateTrick()} 一致。
+     */
+    public int getCurrentTrickWinner() {
+        if (trumpInfo == null || trickCardsPlayed <= 0
+            || currentTrickCards[currentTrickLeader] == null
+            || currentTrickCards[currentTrickLeader].isEmpty()) {
+            return -1;
+        }
+        return computeTrickWinner(trickCardsPlayed);
+    }
+
+    public int evaluateTrick() {
+        if (trickCardsPlayed != 4) {
+            throw new IllegalStateException("Trick is not complete");
+        }
+
+        int winnerIndex = computeTrickWinner(4);
 
         // Calculate points in the trick
         int trickPoints = 0;
@@ -977,6 +1008,56 @@ public class GameEngine {
 
     public int getNextDealerIndex() {
         return nextDealerIndex;
+    }
+
+    /**
+     * 非首局叫主资格（引擎闭环）：统计某玩家以<strong>自己队伍当前级牌</strong>在各花色持有的张数，
+     * 返回按 {@link Suit#ordinal()} 索引的计数数组。某花色计数 ≥1 即「持该门级牌、有资格叫该门作主」。
+     * UI 与 AI 均复用此方法作为叫主资格的唯一来源。
+     *
+     * @param playerIndex 玩家索引（0-3）
+     * @return 长度为花色数的计数数组（按 {@link Suit#ordinal()}）
+     */
+    public int[] trumpEligibilityBySuit(int playerIndex) {
+        Rank level = teamLevels[players[playerIndex].getTeam()];
+        int[] counts = new int[Suit.values().length];
+        for (Card card : players[playerIndex].getHand()) {
+            if (card.getRank() == level && card.getSuit() != null) {
+                counts[card.getSuit().ordinal()]++;
+            }
+        }
+        return counts;
+    }
+
+    /**
+     * 非首局叫主资格校验：某玩家是否持有 {@code suit} 花色的当前级牌（≥1 张），从而有资格叫该门作主。
+     * 处理叫主意图时据此校验玩家所选花色的合法性，与 {@link #trumpEligibilityBySuit(int)} 同源。
+     */
+    public boolean canDeclareTrumpSuit(int playerIndex, Suit suit) {
+        return suit != null && trumpEligibilityBySuit(playerIndex)[suit.ordinal()] >= 1;
+    }
+
+    /**
+     * 非首局叫主用：返回某玩家用自己队伍当前级牌能叫出的「最硬」花色与张数——取持有级牌张数最多的那门。
+     * 与 {@link #trumpEligibilityBySuit(int)} 同源。无任何级牌时返回 {@code null}。
+     *
+     * @param playerIndex 玩家索引（0-3）
+     * @return 长度为 2 的数组 {@code {suit.ordinal(), count}}；无级牌返回 {@code null}
+     */
+    public int[] bestTrumpBid(int playerIndex) {
+        int[] counts = trumpEligibilityBySuit(playerIndex);
+        int bestSuit = -1;
+        int bestCount = 0;
+        for (int i = 0; i < counts.length; i++) {
+            if (counts[i] > bestCount) {
+                bestCount = counts[i];
+                bestSuit = i;
+            }
+        }
+        if (bestSuit < 0) {
+            return null;
+        }
+        return new int[]{bestSuit, bestCount};
     }
 
     public GameEngine copy() {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 unknowIfGuestInDream.
+ * Copyright (c) 2027 unknowIfGuestInDream.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -73,6 +73,15 @@ class MediumAITest {
             if (c.getRank() == rank) {
                 tracker.cardPlayed(c, 1);
             }
+        }
+    }
+
+    /**
+     * 标记记牌器中某点数（含王，跨全部花色/副牌）的全部牌为已打出。
+     */
+    private static void markWholeRankPlayed(CardTracker tracker, Rank rank) {
+        for (Card c : tracker.getRankRemainingCards(rank)) {
+            tracker.cardPlayed(c, 1);
         }
     }
 
@@ -153,6 +162,110 @@ class MediumAITest {
         assertTrue(leader.getHand().contains(chosen));
         assertEquals(0, chosen.getPoints(),
             "无绝对赢张时应沿用原策略，领出非分牌而非送出 K 的分值");
+    }
+
+    @Test
+    void testForcedTrumpLeadCashesBossTrumpConsideringLastPlayer() {
+        // 「掉主」只剩主牌时，应领出对手（含末家）都无法盖过的绝对赢张主牌，而非盲目甩最小的小主被管上。
+        Player[] players = newPlayers();
+        GameEngine engine = newEngineWithTrump(players, Suit.HEART); // 主红桃，级3
+
+        CardTracker tracker = new CardTracker();
+        // 大小王、所有 2、所有 3，以及红桃 7~A 均已打出；唯独红桃 5 仍在场（可能落在末家手里）。
+        markWholeRankPlayed(tracker, Rank.BIG_JOKER);
+        markWholeRankPlayed(tracker, Rank.SMALL_JOKER);
+        markWholeRankPlayed(tracker, Rank.TWO);
+        markWholeRankPlayed(tracker, Rank.THREE);
+        for (Rank r : new Rank[]{Rank.SEVEN, Rank.EIGHT, Rank.NINE, Rank.TEN,
+            Rank.JACK, Rank.QUEEN, Rank.KING, Rank.ACE}) {
+            markRankPlayed(tracker, Suit.HEART, r);
+        }
+
+        Player leader = players[engine.getCurrentPlayerIndex()];
+        leader.getHand().clear();
+        // 手中只剩两张主牌（红桃4、红桃6）——触发「只剩主牌」分支
+        Card heart4 = new Card(Suit.HEART, Rank.FOUR, 900);
+        Card heart6 = new Card(Suit.HEART, Rank.SIX, 901);
+        leader.addCards(List.of(heart4, heart6));
+
+        MediumAI ai = new MediumAI(tracker);
+        Card chosen = ai.chooseCard(leader, engine);
+
+        // 红桃5 未知可能在末家手里 → 红桃4 会被管上；红桃6 是绝对赢张，应领红桃6
+        assertEquals(Rank.SIX, chosen.getRank(),
+            "应领出绝对赢张红桃6（考虑到红桃5 可能在末家手里），而非被管上的最小红桃4");
+    }
+
+    @Test
+    void testDoesNotLeadPointSmallTrumpGroupThatCanBeOverTrumped() {
+        // 残局领出「小主分牌棒子」前须考虑末家：若场上仍有更大的主牌，不应甩出去被管上倒送分。
+        Player[] players = newPlayers();
+        GameEngine engine = newEngineWithTrump(players, Suit.HEART); // 主红桃，级3
+        CardTracker tracker = new CardTracker(); // 全新：更大的主牌（王/3/2/红桃JQKA）都可能在末家手里
+
+        Player leader = players[engine.getCurrentPlayerIndex()];
+        leader.getHand().clear();
+        // 残局手牌：一对红桃10（小主分牌，每张10分）+ 几张非主非分单牌
+        Card heart10a = new Card(Suit.HEART, Rank.TEN, 900);
+        Card heart10b = new Card(Suit.HEART, Rank.TEN, 901);
+        Card club7 = new Card(Suit.CLUB, Rank.SEVEN, 902);
+        Card club8 = new Card(Suit.CLUB, Rank.EIGHT, 903);
+        Card club9 = new Card(Suit.CLUB, Rank.NINE, 904);
+        leader.addCards(List.of(heart10a, heart10b, club7, club8, club9));
+
+        MediumAI ai = new MediumAI(tracker);
+        List<Card> chosen = ai.chooseCards(leader, engine);
+
+        // 不应领出会被末家大主管上、倒送 20 分的红桃10棒子，应改走安全单张
+        boolean ledHeart10Pair = chosen.size() == 2
+            && chosen.stream().allMatch(c -> c.getRank() == Rank.TEN && c.getSuit() == Suit.HEART);
+        assertFalse(ledHeart10Pair,
+            "不应领出会被末家大主管上的小主分牌棒子（红桃10对），避免倒送分");
+    }
+
+    @Test
+    void testSafeLeadMultiRejectsOnlyWhenHigherMatchingGroupPossible() {
+        // 组合安全性：一对红桃10（小主分牌）。除红桃J外所有更大的主牌均已打出。
+        // 场上仅剩 1 张红桃J → 单张更大牌管不住一对 → 领一对安全；剩 2 张红桃J → 可凑更大对子 → 不安全。
+        Player[] players = newPlayers();
+        GameEngine engine = newEngineWithTrump(players, Suit.HEART); // 主红桃，级3
+        Player leader = players[engine.getCurrentPlayerIndex()];
+        leader.getHand().clear();
+        Card h10a = new Card(Suit.HEART, Rank.TEN, 900);
+        Card h10b = new Card(Suit.HEART, Rank.TEN, 901);
+        leader.addCards(List.of(h10a, h10b));
+
+        // 场景一：仅剩 1 张红桃J（标记 2 张已出）
+        CardTracker oneJack = new CardTracker();
+        markAllHigherThanHeartTenExceptJack(oneJack, 2);
+        MediumAI aiOne = new MediumAI(oneJack);
+        assertTrue(aiOne.isSafeLeadMulti(leader, List.of(h10a, h10b), engine),
+            "仅剩 1 张更大主牌（红桃J）时，单张管不住一对红桃10，领一对安全");
+
+        // 场景二：剩 2 张红桃J（仅标记 1 张已出）→ 可凑更大对子管上
+        CardTracker twoJacks = new CardTracker();
+        markAllHigherThanHeartTenExceptJack(twoJacks, 1);
+        MediumAI aiTwo = new MediumAI(twoJacks);
+        assertFalse(aiTwo.isSafeLeadMulti(leader, List.of(h10a, h10b), engine),
+            "场上剩 2 张红桃J 可凑更大对子时，领一对红桃10 不安全");
+    }
+
+    /** 将所有比红桃10大的主牌标记为已打出，但红桃J 只标记 {@code jacksPlayed} 张（留下 3-jacksPlayed 张在场）。 */
+    private static void markAllHigherThanHeartTenExceptJack(CardTracker tracker, int jacksPlayed) {
+        markWholeRankPlayed(tracker, Rank.BIG_JOKER);
+        markWholeRankPlayed(tracker, Rank.SMALL_JOKER);
+        markWholeRankPlayed(tracker, Rank.TWO);
+        markWholeRankPlayed(tracker, Rank.THREE);
+        markRankPlayed(tracker, Suit.HEART, Rank.QUEEN);
+        markRankPlayed(tracker, Suit.HEART, Rank.KING);
+        markRankPlayed(tracker, Suit.HEART, Rank.ACE);
+        int marked = 0;
+        for (Card c : new java.util.ArrayList<>(tracker.getSuitRemainingCards(Suit.HEART))) {
+            if (c.getRank() == Rank.JACK && marked < jacksPlayed) {
+                tracker.cardPlayed(c, 1);
+                marked++;
+            }
+        }
     }
 
     @Test

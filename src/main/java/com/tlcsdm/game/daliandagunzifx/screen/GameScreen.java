@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 unknowIfGuestInDream.
+ * Copyright (c) 2027 unknowIfGuestInDream.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -27,9 +27,7 @@
 package com.tlcsdm.game.daliandagunzifx.screen;
 
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -45,6 +43,7 @@ import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.actions.Actions;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
+import com.badlogic.gdx.scenes.scene2d.ui.Container;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
@@ -91,8 +90,8 @@ public class GameScreen extends BaseStageScreen {
     private static final float AI_BIDDING_DELAY = 0.5f;
     /** AI 之间进贡/回贡时，进贡牌在牌桌中央停留的秒数，便于玩家看清上贡了哪些牌。 */
     private static final float TRIBUTE_DISPLAY_SECONDS = 1.8f;
-    /** 非首局叫主所需的同花色当前级牌张数（规则：2 张或以上才能叫主）。 */
-    private static final int NON_FIRST_TRUMP_MIN = 2;
+    /** 顶部状态栏横向空档的最小宽度下限（仅作极端窄窗的兜底夹取，正常窗口取实际空档宽度）。 */
+    private static final float STATUS_MIN_BAND_WIDTH = 120f;
 
     private Player[] players;
     private CardTracker cardTracker;
@@ -122,6 +121,7 @@ public class GameScreen extends BaseStageScreen {
 
     // 文本标签
     private Label statusLabel;
+    private Container<Label> statusContainer;
     private Label roundLabel;
     private Label trumpLabel;
     private Label dealerLabel;
@@ -178,8 +178,15 @@ public class GameScreen extends BaseStageScreen {
 
         statusLabel = new Label("", assets.getLabelStyle());
         statusLabel.setColor(Theme.STATUS);
-        statusLabel.setAlignment(Align.center);
-        stage.addActor(statusLabel);
+        // 顶部居中、自动换行：限定在工具栏与信息面板之间的空档内换行，避免小屏/长文案时溢出到
+        // 左上角按钮或右上角信息面板之上（issue #219）。顶对齐使文字向下生长、不会越过屏幕上边缘。
+        statusLabel.setAlignment(Align.top);
+        statusLabel.setWrap(true);
+        // 用带裁剪的容器承载状态文本：换行超出容器高度的部分被裁掉，不会覆盖玩家名牌/牌桌（CodeRabbit）。
+        statusContainer = new Container<>(statusLabel);
+        statusContainer.fill();
+        statusContainer.setClip(true);
+        stage.addActor(statusContainer);
 
         buildInfoPanel();
         buildTracker();
@@ -234,6 +241,11 @@ public class GameScreen extends BaseStageScreen {
             trackerToggleBtn.setText(trackerToggleText());
         }
         updateTrackerPanel();
+        // 记牌器显隐会改变右侧可用空间，重算状态栏布局——窄屏兜底时状态栏右界依赖记牌器的可见性/位置
+        // （CodeRabbit）。updateTrackerPanel 两个分支都已定稿可见性/位置，故在其后统一重算。
+        if (viewW > 0 && viewH > 0) {
+            layoutStatusBar(viewW, viewH);
+        }
     }
 
     private void buildToolbar() {
@@ -274,9 +286,6 @@ public class GameScreen extends BaseStageScreen {
         trickGroup.setBounds(0, 0, w, h);
         handGroup.setBounds(0, 0, w, h);
 
-        statusLabel.setWidth(w);
-        statusLabel.setPosition(0, h - 28);
-
         infoPanel.pack();
         infoPanel.setPosition(w - infoPanel.getWidth() - DesignTokens.SPACE_M,
             h - infoPanel.getHeight() - DesignTokens.SPACE_M);
@@ -288,6 +297,9 @@ public class GameScreen extends BaseStageScreen {
         toolbar.pack();
         toolbar.setPosition(DesignTokens.SPACE_M, h - toolbar.getHeight() - DesignTokens.SPACE_M);
 
+        // 状态栏须在工具栏/信息面板定位之后布局，才能据其宽度算出中间空档
+        layoutStatusBar(w, h);
+
         // 玩家名称位置：下(你)/左/上(搭档)/右；顶部搭档下移，避免与顶部状态栏重叠
         playerNameLabels[0].setPosition(20, 132);
         playerNameLabels[1].setPosition(20, h / 2f);
@@ -296,6 +308,38 @@ public class GameScreen extends BaseStageScreen {
 
         layoutActionTable();
         refreshDynamic();
+    }
+
+    /**
+     * 顶部状态栏布局：优先置于左上角工具栏与右上角信息面板之间的横向空档内，<strong>宽度取实际空档</strong>
+     * （不再强制最小宽度，避免越界压住两侧控件——CodeRabbit）；空档过窄时整行下移到工具栏/信息面板下方。
+     * 高度按换行后的文字实际高度，并限制在顶部区内（超出由容器裁剪），避免长文案换行覆盖玩家名牌/牌桌。
+     */
+    private void layoutStatusBar(float w, float h) {
+        float top = h - DesignTokens.SPACE_S;
+        float bandLeft = toolbar.getX() + toolbar.getWidth() + DesignTokens.SPACE_M;
+        float bandRight = infoPanel.getX() - DesignTokens.SPACE_M;
+        float gap = bandRight - bandLeft;
+        if (gap >= STATUS_MIN_BAND_WIDTH) {
+            statusLabel.setWidth(gap);
+            // 高度上限：底部须停在顶部搭档名牌（约 h-96）之上，避免覆盖玩家区/牌区
+            float maxH = Math.max(toolbar.getHeight(), top - (h - 96f) - DesignTokens.SPACE_S);
+            float statusH = Math.min(statusLabel.getPrefHeight(), maxH);
+            statusContainer.setBounds(bandLeft, top - statusH, gap, statusH);
+        } else {
+            // 空档过窄（极小窗）：整行下移到工具栏与信息面板（取更靠下者）下方。若记牌器可见（占右侧下方），
+            // 则右边界止于记牌器左缘，避免状态文字压在记牌面板上（CodeRabbit）。
+            float rightLimit = w - DesignTokens.SPACE_M;
+            if (config.isTrackerEnabled() && trackerTable.isVisible()) {
+                rightLimit = Math.min(rightLimit, trackerTable.getX() - DesignTokens.SPACE_M);
+            }
+            float width = Math.max(STATUS_MIN_BAND_WIDTH, rightLimit - DesignTokens.SPACE_M);
+            statusLabel.setWidth(width);
+            float statusH = statusLabel.getPrefHeight();
+            float cTop = Math.min(toolbar.getY(), infoPanel.getY()) - DesignTokens.SPACE_S;
+            statusContainer.setBounds(DesignTokens.SPACE_M, cTop - statusH, width, statusH);
+        }
+        statusContainer.invalidate();
     }
 
     private void layoutActionTable() {
@@ -593,7 +637,8 @@ public class GameScreen extends BaseStageScreen {
         }
 
         if (isFirstRound) {
-            setStatus("第一局：你有大王，可亮王定庄（主牌花色将随机分配），或选择不叫");
+            // 首局：亮大王者定庄、主牌花色随机（规则：第一局亮王者随机定花色并坐庄）。
+            setStatus("第一局：你有大王，可亮王定庄（主牌花色随机确定），或选择不叫");
             actionTable.clearChildren();
             actionTable.add(UiUtils.button("亮王定庄", assets.getDangerButtonStyle(), () -> {
                 actionTable.clearChildren();
@@ -609,50 +654,50 @@ public class GameScreen extends BaseStageScreen {
             return;
         }
 
-        // 非首局：庄家由上一局结果确定（赢方互换 / 反庄为上局庄家的下家），不进行竞争抢庄。
-        // 仅由该指定庄家确定主牌花色，避免叫主竞争覆盖确定性的庄家轮转。
-        int designatedDealer = engine.getNextDealerIndex();
-        if (designatedDealer < 0) {
-            designatedDealer = engine.getDealerIndex() >= 0 ? engine.getDealerIndex() : 0;
-        }
-        if (designatedDealer == 0) {
-            beginHumanDealerDeclaration();
-        } else {
-            beginAiDealerDeclaration(designatedDealer);
-        }
+        // 非首局：庄家由上一局结果确定（庄家队赢→搭档继续坐庄；闲家≥120 反庄→闲家坐庄），
+        // 再由该确定性庄家用自己持有的当前级牌叫主（持某门级牌才能叫该门）。
+        beginNonFirstDeclaration();
     }
 
     /**
-     * 非首局人类为庄家：从自己持有 ≥{@link #NON_FIRST_TRUMP_MIN} 张同花色当前级牌的花色中
-     * 选择主牌花色；若没有满足张数的花色，则由底牌确定主牌（庄家不变）。
+     * 非首局叫主：庄家由上一局结果确定（{@link GameEngine#getNextDealerIndex()}：庄家队赢→搭档继续坐庄；
+     * 闲家得分 ≥120 反庄→闲家坐庄），由该确定性庄家用自己持有的当前级牌叫主——持某门级牌才能叫该门；
+     * 一张级牌都没有则由底牌定主。庄家由分数决定、不被抢占。
      */
-    private void beginHumanDealerDeclaration() {
-        Rank humanTrumpRank = engine.getTeamLevels()[players[0].getTeam()];
-        Map<Suit, Integer> suitCounts = new EnumMap<>(Suit.class);
-        for (Card card : players[0].getHand()) {
-            if (card.getRank() == humanTrumpRank && card.getSuit() != null) {
-                suitCounts.merge(card.getSuit(), 1, Integer::sum);
-            }
+    private void beginNonFirstDeclaration() {
+        int dealer = engine.getNextDealerIndex();
+        if (dealer < 0) {
+            dealer = engine.getDealerIndex() >= 0 ? engine.getDealerIndex() : 0;
         }
-        boolean humanCanDeclare = suitCounts.values().stream()
-            .anyMatch(c -> c >= NON_FIRST_TRUMP_MIN);
+        if (dealer == 0) {
+            beginHumanDealerDeclaration();
+        } else {
+            beginAiDealerDeclaration(dealer);
+        }
+    }
 
-        if (!humanCanDeclare) {
-            setStatus("你是本局庄家，但没有 " + NON_FIRST_TRUMP_MIN + " 张同花色级牌，由底牌确定主牌...");
-            actionTable.clearChildren();
+    /** 非首局人类坐庄：用自己持有的当前级牌叫主（资格/张数由引擎 {@link GameEngine#trumpEligibilityBySuit(int)} 提供）；无级牌则底牌定主。 */
+    private void beginHumanDealerDeclaration() {
+        Rank level = engine.getTeamLevels()[players[0].getTeam()];
+        // 叫主资格（各花色持有的级牌张数）由引擎统一提供，UI 仅负责展示与提交选择
+        int[] counts = engine.trumpEligibilityBySuit(0);
+        actionTable.clearChildren();
+        boolean canDeclare = java.util.Arrays.stream(counts).anyMatch(c -> c >= 1);
+        if (!canDeclare) {
+            setStatus("你是本局庄家，但手中没有 " + level.getDisplayName() + " 级牌，由底牌确定主牌...");
             declareTrumpFromKittyForDealer(0);
             return;
         }
-
-        setStatus("你是本局庄家，请选择主牌花色（需 " + NON_FIRST_TRUMP_MIN + " 张同花色"
-            + humanTrumpRank.getDisplayName() + "），或由底牌确定主牌");
-        actionTable.clearChildren();
+        setStatus("你是本局庄家：用你持有的 " + level.getDisplayName()
+            + " 叫主（须持该门级牌，括号内为张数），或由底牌定主");
         for (Suit suit : Suit.values()) {
-            int count = suitCounts.getOrDefault(suit, 0);
+            int count = counts[suit.ordinal()];
             final Suit s = suit;
-            TextButton btn = new TextButton("叫" + suit.getDisplayName(), assets.getButtonStyle());
+            TextButton btn = new TextButton("叫" + suit.getDisplayName()
+                + "（" + count + "张" + level.getDisplayName() + "）", assets.getButtonStyle());
             UiUtils.onClick(btn, () -> {
-                if (btn.isDisabled()) {
+                // 提交叫主意图时，资格由引擎校验（须持该门级牌），与按钮禁用同源、双保险
+                if (btn.isDisabled() || !engine.canDeclareTrumpSuit(0, s)) {
                     return;
                 }
                 actionTable.clearChildren();
@@ -662,8 +707,8 @@ public class GameScreen extends BaseStageScreen {
                 updateHumanHand();
                 afterTrumpDeclared(0);
             });
-            btn.setDisabled(count < NON_FIRST_TRUMP_MIN);
-            actionTable.add(btn).width(110).height(44).padRight(6);
+            btn.setDisabled(count < 1);
+            actionTable.add(btn).width(150).height(44).padRight(6);
         }
         actionTable.add(UiUtils.button("由底牌定主", assets.getButtonStyle(), () -> {
             actionTable.clearChildren();
@@ -672,20 +717,18 @@ public class GameScreen extends BaseStageScreen {
         layoutActionTable();
     }
 
-    /**
-     * 非首局 AI 为庄家：AI 从持有 ≥{@link #NON_FIRST_TRUMP_MIN} 张同花色级牌的花色中确定主牌花色，
-     * 若没有满足张数的花色则由底牌确定主牌。庄家固定为传入的指定庄家，不被其他玩家抢走。
-     */
+    /** 非首局 AI 坐庄：用自己持有最多的那门当前级牌叫主（{@link GameEngine#bestTrumpBid(int)}）；无级牌则底牌定主。 */
     private void beginAiDealerDeclaration(int dealerIdx) {
         setStatus(players[dealerIdx].getName() + " 是本局庄家，正在确定主牌...");
         actionTable.clearChildren();
         schedule(AI_BIDDING_DELAY, () -> {
-            Player ai = players[dealerIdx];
-            Rank rank = engine.getTeamLevels()[ai.getTeam()];
-            Suit chosenSuit = aiStrategy.chooseTrumpSuit(ai, rank, NON_FIRST_TRUMP_MIN);
-            if (chosenSuit != null) {
-                engine.declareTrump(dealerIdx, chosenSuit);
-                setStatus(ai.getName() + " 定主：" + chosenSuit.getDisplayName());
+            int[] bid = engine.bestTrumpBid(dealerIdx);
+            if (bid != null) {
+                Suit suit = Suit.values()[bid[0]];
+                Rank level = engine.getTeamLevels()[players[dealerIdx].getTeam()];
+                engine.declareTrump(dealerIdx, suit);
+                setStatus(players[dealerIdx].getName() + " 定主：" + suit.getDisplayName()
+                    + "（" + bid[1] + "张" + level.getDisplayName() + "）");
                 updateInfoPanel();
                 updateHumanHand();
                 afterTrumpDeclared(dealerIdx);
@@ -712,8 +755,9 @@ public class GameScreen extends BaseStageScreen {
                     return;
                 }
                 declared[0] = true;
+                // 首局 AI 亮王定庄，主牌花色随机确定
                 Suit randomSuit = engine.declareTrumpRandomSuit(idx);
-                setStatus(p.getName() + " 亮王定庄，随机主牌："
+                setStatus(p.getName() + " 亮王定庄，主牌："
                     + randomSuit.getDisplayName());
                 updateInfoPanel();
                 updateHumanHand();
@@ -1252,6 +1296,11 @@ public class GameScreen extends BaseStageScreen {
             {cx, cy + 80f},
             {cx + 170f, cy}
         };
+        // 当前墩暂时"牌最大"的那家（-1 表示本墩尚无人出牌）：用于在其出牌组右下角叠加醒目角标
+        int winner = engine.getCurrentTrickWinner();
+        float winnerRight = 0f;
+        float winnerBottom = 0f;
+        boolean winnerFound = false;
         for (int i = 0; i < 4; i++) {
             List<Card> cards = trick[i];
             if (cards == null || cards.isEmpty()) {
@@ -1281,7 +1330,33 @@ public class GameScreen extends BaseStageScreen {
                 }
                 trickGroup.addActor(ca);
             }
+            if (i == winner) {
+                winnerRight = startX + groupW;
+                winnerBottom = yy;
+                winnerFound = true;
+            }
         }
+        if (winnerFound) {
+            addTrickWinnerBadge(winnerRight, winnerBottom);
+        }
+    }
+
+    /**
+     * 在当前墩「牌最大」的那家出牌组右下角叠加一个醒目的金色「最大」角标，便于单机玩家一眼看出
+     * 此刻哪家的牌暂时领先（issue #219）。判定由引擎 {@link GameEngine#getCurrentTrickWinner()}
+     * 给出，口径与最终赢墩完全一致。
+     */
+    private void addTrickWinnerBadge(float groupRight, float groupBottom) {
+        Table badge = new Table();
+        badge.setBackground(assets.drawable(DesignTokens.GOLD));
+        Label lbl = new Label("最大", assets.getLabelStyle());
+        lbl.setColor(DesignTokens.TRICK_WINNER_TEXT);
+        badge.add(lbl).pad(DesignTokens.SPACE_XS, DesignTokens.SPACE_S,
+            DesignTokens.SPACE_XS, DesignTokens.SPACE_S);
+        badge.pack();
+        // 贴在出牌组右下角并略向外探出，突出于牌面之上
+        badge.setPosition(groupRight - badge.getWidth() / 2f, groupBottom - badge.getHeight() / 2f);
+        trickGroup.addActor(badge);
     }
 
     private void clearTrick() {
@@ -1418,6 +1493,11 @@ public class GameScreen extends BaseStageScreen {
         infoPanel.pack();
         infoPanel.setPosition(viewW - infoPanel.getWidth() - DesignTokens.SPACE_M,
             viewH - infoPanel.getHeight() - DesignTokens.SPACE_M);
+        // 信息面板宽度随主牌/进贡等文案变化；重排后同步重算顶部状态栏空档，
+        // 避免播放中状态栏可用宽度滞后而与信息面板重叠或留白（CodeRabbit 指摘）。
+        if (viewW > 0 && viewH > 0) {
+            layoutStatusBar(viewW, viewH);
+        }
     }
 
     private void updatePlayersPanel() {
@@ -1427,7 +1507,11 @@ public class GameScreen extends BaseStageScreen {
             if (label == null) {
                 continue;
             }
-            String name = players[i].getName() + "（" + players[i].getHand().size() + "）";
+            // 牌数只显示自己的：四家每墩起手张数一致，其余三家重复展示属冗余（issue #219）
+            String name = players[i].getName();
+            if (i == 0) {
+                name = name + "（" + players[i].getHand().size() + "）";
+            }
             if (i == dealerIdx) {
                 name = name + " [庄]";
             }
@@ -1656,6 +1740,10 @@ public class GameScreen extends BaseStageScreen {
 
     private void setStatus(String text) {
         statusLabel.setText(text);
+        // 文案变化会改变换行后的文字高度；重算状态栏布局，使裁剪容器高度随新文案更新、保持限高不越界。
+        if (viewW > 0 && viewH > 0) {
+            layoutStatusBar(viewW, viewH);
+        }
     }
 
     private void schedule(float delaySeconds, Runnable runnable) {

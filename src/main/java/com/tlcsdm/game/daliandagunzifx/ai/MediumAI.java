@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 unknowIfGuestInDream.
+ * Copyright (c) 2027 unknowIfGuestInDream.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -134,9 +134,9 @@ public class MediumAI implements AIStrategy {
     public List<Card> chooseCards(Player player, GameEngine engine) {
         PlayType trickType = engine.getCurrentTrickPlayType();
         if (trickType == null) {
-            // 领出时考虑主动出对子(棒子)或滚子
+            // 领出时考虑主动出对子(棒子)或滚子，但须借记牌器确认"小主组合"不会被末家大主管上
             List<Card> leadMulti = easyAI.chooseLeadMulti(player, engine);
-            if (leadMulti != null) {
+            if (leadMulti != null && isSafeLeadMulti(player, leadMulti, engine)) {
                 return leadMulti;
             }
             return List.of(chooseCard(player, engine));
@@ -328,11 +328,20 @@ public class MediumAI implements AIStrategy {
                 .orElse(validCards.get(0));
         }
 
-        // 只剩主牌，优先出非特殊的小主牌：避免送分、不拆棒子/滚子，再省下大主牌控场
+        // 只剩主牌：先借记牌器找出"对手（含末家）已无法盖过"的最小非特殊主牌（boss 主牌），
+        // 稳赢此墩并逼出对手主牌；找不到绝对赢张时才退回领出最小非特殊主牌（省下大主牌控场）。
+        // 这正是对「掉主时没考虑末家会出 2/主牌级/王」的修复：确认全场没有更大的主牌能管上才主动领。
         List<Card> nonSpecialTrump = trumpCards.stream()
             .filter(c -> !easyAI.isSpecialTrump(c, trumpInfo))
             .collect(Collectors.toList());
         if (!nonSpecialTrump.isEmpty()) {
+            Card bossTrump = nonSpecialTrump.stream()
+                .filter(c -> isBossTrump(player, c, engine))
+                .min(Comparator.comparingInt(trumpInfo::getCardStrength))
+                .orElse(null);
+            if (bossTrump != null) {
+                return bossTrump;
+            }
             return nonSpecialTrump.stream()
                 .min(easyAI.leadTrumpComparator(player.getHand(), trumpInfo))
                 .orElse(nonSpecialTrump.get(0));
@@ -340,6 +349,85 @@ public class MediumAI implements AIStrategy {
         return validCards.stream()
             .min(Comparator.comparingInt(trumpInfo::getCardStrength))
             .orElse(validCards.get(0));
+    }
+
+    /**
+     * 判断 EasyAI 给出的领出组合是否安全可出。强副牌(A/K)棒/滚属非主牌组合，照常领出；
+     * 若是「小主棒/滚」（小主牌成组的小掉主），须借记牌器确认该主牌为绝对赢张
+     * （场上含末家都没有更大的主牌能管上），否则放弃该组合、改走单张领出，
+     * 避免盲目甩小主棒/滚被对手大主管上倒送分（issue #219：掉主考虑末家）。
+     * <p>供 HardAI 领出时复用同一安全判断（{@code fallbackAI.isSafeLeadMulti}）。
+     */
+    public boolean isSafeLeadMulti(Player player, List<Card> leadMulti, GameEngine engine) {
+        TrumpInfo trumpInfo = engine.getTrumpInfo();
+        Card sample = leadMulti.get(0);
+        if (!trumpInfo.isTrump(sample)) {
+            return true;
+        }
+        // 小主组合不含分牌时，即便被末家大主管上也不送分，允许清主；
+        // 含分牌(5/10/K)时才要求为绝对赢张，避免被末家大主管上倒送分。
+        boolean hasPoints = leadMulti.stream().anyMatch(c -> c.getPoints() > 0);
+        if (!hasPoints) {
+            return true;
+        }
+        // 领出组合为 N 张同型：须确认对手无法凑出「更大的同型组合」(N 张同花色同点数更大主牌)管上，
+        // 才算安全。单张领出 N=1 时退化为「没有任何更大的单张主牌」。
+        return isBossTrumpForGroup(player, sample, engine, leadMulti.size());
+    }
+
+    /**
+     * 单张版「绝对赢张主牌」判断（{@code groupSize == 1}）：场上（未打出、不在自己手中）没有任何更大的单张主牌。
+     * 用于被迫只能领单张主牌时，领出对手（含末家）都无法管上的最小主牌，稳赢并逼出对手主牌。
+     */
+    private boolean isBossTrump(Player player, Card card, GameEngine engine) {
+        return isBossTrumpForGroup(player, card, engine, 1);
+    }
+
+    /**
+     * 借助记牌器判断以 {@code card} 为代表的 {@code groupSize} 张同型主牌领出是否为「绝对赢张」：
+     * 统计场上（未打出、不在自己手中）每个<strong>更大的主牌 (花色,点数)</strong> 的剩余张数，
+     * 只要某一 (花色,点数) 的剩余张数 ≥ {@code groupSize}（对手足以凑出更大的同型组合），即非绝对赢张。
+     * <p>
+     * 对单张领出（{@code groupSize == 1}）等价于「存在任一更大单张主牌即非赢张」；对棒/滚领出则要求对手能凑出
+     * <strong>更大的同型棒/滚</strong>——一张更大的单张并不能管住一对/一滚（回应 CodeRabbit：组合安全性）。
+     * 对全场所有未知主牌保守取威胁，故只在真正不可被压时才返回 {@code true}，不会误判为可赢。
+     */
+    private boolean isBossTrumpForGroup(Player player, Card card, GameEngine engine, int groupSize) {
+        TrumpInfo trumpInfo = engine.getTrumpInfo();
+        int strength = trumpInfo.getCardStrength(card);
+        List<Card> candidates = new ArrayList<>();
+        candidates.addAll(cardTracker.getRankRemainingCards(Rank.BIG_JOKER));
+        candidates.addAll(cardTracker.getRankRemainingCards(Rank.SMALL_JOKER));
+        candidates.addAll(cardTracker.getRankRemainingCards(Rank.TWO));
+        candidates.addAll(cardTracker.getRankRemainingCards(trumpInfo.getTrumpRank()));
+        if (trumpInfo.getTrumpSuit() != null) {
+            candidates.addAll(cardTracker.getSuitRemainingCards(trumpInfo.getTrumpSuit()));
+        }
+        // 先按 id 去重（同一张牌可能同时出现在点数/花色两份剩余列表里），再按 (花色,点数) 统计剩余张数
+        Set<Card> uniqueHigher = new HashSet<>();
+        for (Card c : candidates) {
+            if (!trumpInfo.isTrump(c)) {
+                continue;
+            }
+            // 更大的主牌若在自己手中则不构成威胁；否则（可能落在任一对手/末家手里）保守视为威胁
+            if (player.getHand().contains(c)) {
+                continue;
+            }
+            if (trumpInfo.getCardStrength(c) > strength) {
+                uniqueHigher.add(c);
+            }
+        }
+        Map<String, Integer> higherCounts = new HashMap<>();
+        for (Card c : uniqueHigher) {
+            String key = (c.getSuit() == null ? "JOKER" : c.getSuit().name()) + "_" + c.getRank().name();
+            higherCounts.merge(key, 1, Integer::sum);
+        }
+        for (int cnt : higherCounts.values()) {
+            if (cnt >= groupSize) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

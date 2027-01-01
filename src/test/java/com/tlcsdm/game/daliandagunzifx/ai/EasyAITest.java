@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 unknowIfGuestInDream.
+ * Copyright (c) 2027 unknowIfGuestInDream.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -750,8 +750,8 @@ class EasyAITest {
     }
 
     @Test
-    void testLeadMultiDoesNotLeadKingBang() {
-        // K是分牌(10分)，AI不应主动领出K棒子（风险太大）
+    void testLeadMultiDoesNotLeadKingBangInMidGame() {
+        // K是分牌(10分)，开局/中局（手牌多）AI不应主动领出棒K，避免被对手主牌管上倒送20分
         Player[] players = new Player[]{
             new Player(0, "P0", false),
             new Player(1, "P1", false),
@@ -759,7 +759,7 @@ class EasyAITest {
             new Player(3, "P3", false)
         };
         GameEngine engine = new GameEngine(players);
-        engine.startNewRound();
+        engine.startNewRound(new java.util.Random(20260219L));
         engine.declareTrump(0, Suit.HEART);
         List<Card> kittyCards = players[0].getHand().stream()
             .filter(c -> c.getRank() != Rank.SMALL_JOKER && c.getRank() != Rank.BIG_JOKER)
@@ -769,24 +769,72 @@ class EasyAITest {
 
         Player leader = players[engine.getCurrentPlayerIndex()];
         leader.getHand().clear();
-        // 只有K棒子和小牌（无A棒子）
-        Card spadeK1 = new Card(Suit.SPADE, Rank.KING, 800);
-        Card spadeK2 = new Card(Suit.SPADE, Rank.KING, 801);
-        Card spade7 = new Card(Suit.SPADE, Rank.SEVEN, 802);
-        leader.addCards(List.of(spadeK1, spadeK2, spade7));
+        // 棒K + 一手其它非分副牌（总手牌数 > 残局阈值，模拟开局/中局）
+        List<Card> hand = new java.util.ArrayList<>();
+        hand.add(new Card(Suit.SPADE, Rank.KING, 800));
+        hand.add(new Card(Suit.SPADE, Rank.KING, 801));
+        hand.add(new Card(Suit.SPADE, Rank.SEVEN, 802));
+        hand.add(new Card(Suit.CLUB, Rank.THREE, 803));
+        hand.add(new Card(Suit.CLUB, Rank.FOUR, 804));
+        hand.add(new Card(Suit.CLUB, Rank.SIX, 805));
+        hand.add(new Card(Suit.CLUB, Rank.SEVEN, 806));
+        hand.add(new Card(Suit.CLUB, Rank.EIGHT, 807));
+        hand.add(new Card(Suit.CLUB, Rank.NINE, 808));
+        hand.add(new Card(Suit.DIAMOND, Rank.THREE, 809));
+        hand.add(new Card(Suit.DIAMOND, Rank.FOUR, 810));
+        hand.add(new Card(Suit.DIAMOND, Rank.SIX, 811));
+        leader.addCards(hand);
+        assertTrue(leader.getHand().size() > EasyAI.SMALL_TRUMP_LEAD_MAX_HAND,
+            "测试前置：手牌数应超过残局阈值以模拟中局");
 
         EasyAI ai = new EasyAI();
         List<Card> chosen = ai.chooseCards(leader, engine);
 
-        // AI不应主动出K棒子（K是分牌），应该出单牌
-        if (chosen.size() == 2) {
-            PlayType type = engine.determinePlayType(chosen);
-            if (type == PlayType.BANG) {
-                for (Card c : chosen) {
-                    assertNotEquals(Rank.KING, c.getRank(),
-                        "AI不应主动领出K棒子（K是分牌10分，风险太大）");
-                }
+        // 中局不应主动出棒K（K是分牌10分，风险太大）
+        if (chosen.size() == 2 && engine.determinePlayType(chosen) == PlayType.BANG) {
+            for (Card c : chosen) {
+                assertNotEquals(Rank.KING, c.getRank(),
+                    "中局手牌多时 AI 不应主动领出棒K（K是分牌10分，易被对手主牌管上倒送分）");
             }
+        }
+    }
+
+    @Test
+    void testLeadMultiPlaysKingBangInEndgame() {
+        // 残局（手牌少、对手主牌多半已出）：手里有棒K 应整组领出兑现，而不是拆成单张逐张出
+        Player[] players = new Player[]{
+            new Player(0, "P0", false),
+            new Player(1, "P1", false),
+            new Player(2, "P2", false),
+            new Player(3, "P3", false)
+        };
+        GameEngine engine = new GameEngine(players);
+        engine.startNewRound(new java.util.Random(20260219L));
+        engine.declareTrump(0, Suit.HEART);
+        List<Card> kittyCards = players[0].getHand().stream()
+            .filter(c -> c.getRank() != Rank.SMALL_JOKER && c.getRank() != Rank.BIG_JOKER)
+            .limit(6)
+            .toList();
+        engine.setKitty(kittyCards);
+
+        Player leader = players[engine.getCurrentPlayerIndex()];
+        leader.getHand().clear();
+        // 残局手牌：棒K（黑桃K×2，不同副牌）+ 一张小单牌
+        Card spadeK1 = new Card(Suit.SPADE, Rank.KING, 800);
+        Card spadeK2 = new Card(Suit.SPADE, Rank.KING, 801);
+        Card spade7 = new Card(Suit.SPADE, Rank.SEVEN, 802);
+        leader.addCards(List.of(spadeK1, spadeK2, spade7));
+        assertTrue(leader.getHand().size() <= EasyAI.SMALL_TRUMP_LEAD_MAX_HAND,
+            "测试前置：手牌数应不超过残局阈值");
+
+        EasyAI ai = new EasyAI();
+        List<Card> chosen = ai.chooseCards(leader, engine);
+
+        // 残局应主动整组出棒K（而非拆成单张），兑现这组几乎必赢的强牌
+        assertEquals(2, chosen.size(), "残局 AI 应整组领出棒K");
+        assertEquals(PlayType.BANG, engine.determinePlayType(chosen), "领出的应是棒子(BANG)类型");
+        for (Card c : chosen) {
+            assertEquals(Rank.KING, c.getRank(), "残局领出的棒子应为棒K");
         }
     }
 
