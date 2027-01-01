@@ -45,6 +45,7 @@ import com.badlogic.gdx.scenes.scene2d.Group;
 import com.badlogic.gdx.scenes.scene2d.InputEvent;
 import com.badlogic.gdx.scenes.scene2d.actions.Actions;
 import com.badlogic.gdx.scenes.scene2d.ui.Image;
+import com.badlogic.gdx.scenes.scene2d.ui.Container;
 import com.badlogic.gdx.scenes.scene2d.ui.Label;
 import com.badlogic.gdx.scenes.scene2d.ui.Table;
 import com.badlogic.gdx.scenes.scene2d.ui.TextButton;
@@ -124,6 +125,7 @@ public class GameScreen extends BaseStageScreen {
 
     // 文本标签
     private Label statusLabel;
+    private Container<Label> statusContainer;
     private Label roundLabel;
     private Label trumpLabel;
     private Label dealerLabel;
@@ -184,7 +186,11 @@ public class GameScreen extends BaseStageScreen {
         // 左上角按钮或右上角信息面板之上（issue #219）。顶对齐使文字向下生长、不会越过屏幕上边缘。
         statusLabel.setAlignment(Align.top);
         statusLabel.setWrap(true);
-        stage.addActor(statusLabel);
+        // 用带裁剪的容器承载状态文本：换行超出容器高度的部分被裁掉，不会覆盖玩家名牌/牌桌（CodeRabbit）。
+        statusContainer = new Container<>(statusLabel);
+        statusContainer.fill();
+        statusContainer.setClip(true);
+        stage.addActor(statusContainer);
 
         buildInfoPanel();
         buildTracker();
@@ -304,16 +310,30 @@ public class GameScreen extends BaseStageScreen {
     }
 
     /**
-     * 顶部状态栏布局：限定在左上角工具栏与右上角信息面板之间的横向空档内（已开启自动换行），
-     * 从而无论窗口多小、文案多长都不会溢出到两侧控件之上（issue #219：顶部红色信息与左上角
-     * 按钮重叠）。空档过窄时文字在空档内自动折行向下延伸，而非压住按钮。
+     * 顶部状态栏布局：优先置于左上角工具栏与右上角信息面板之间的横向空档内，<strong>宽度取实际空档</strong>
+     * （不再强制最小宽度，避免越界压住两侧控件——CodeRabbit）；空档过窄时整行下移到工具栏/信息面板下方。
+     * 高度按换行后的文字实际高度，并限制在顶部区内（超出由容器裁剪），避免长文案换行覆盖玩家名牌/牌桌。
      */
     private void layoutStatusBar(float w, float h) {
-        float statusH = toolbar.getHeight();
+        float top = h - DesignTokens.SPACE_S;
         float bandLeft = toolbar.getX() + toolbar.getWidth() + DesignTokens.SPACE_M;
         float bandRight = infoPanel.getX() - DesignTokens.SPACE_M;
-        float bandWidth = Math.max(bandRight - bandLeft, STATUS_MIN_BAND_WIDTH);
-        statusLabel.setBounds(bandLeft, h - statusH - DesignTokens.SPACE_S, bandWidth, statusH);
+        float gap = bandRight - bandLeft;
+        if (gap >= STATUS_MIN_BAND_WIDTH) {
+            statusLabel.setWidth(gap);
+            // 高度上限：底部须停在顶部搭档名牌（约 h-96）之上，避免覆盖玩家区/牌区
+            float maxH = Math.max(toolbar.getHeight(), top - (h - 96f) - DesignTokens.SPACE_S);
+            float statusH = Math.min(statusLabel.getPrefHeight(), maxH);
+            statusContainer.setBounds(bandLeft, top - statusH, gap, statusH);
+        } else {
+            // 空档过窄（极小窗）：整行下移到工具栏与信息面板（取更靠下者）下方，此处横向无遮挡、可安全向下换行
+            float width = w - 2 * DesignTokens.SPACE_M;
+            statusLabel.setWidth(width);
+            float statusH = statusLabel.getPrefHeight();
+            float cTop = Math.min(toolbar.getY(), infoPanel.getY()) - DesignTokens.SPACE_S;
+            statusContainer.setBounds(DesignTokens.SPACE_M, cTop - statusH, width, statusH);
+        }
+        statusContainer.invalidate();
     }
 
     private void layoutActionTable() {
@@ -1497,6 +1517,11 @@ public class GameScreen extends BaseStageScreen {
         infoPanel.pack();
         infoPanel.setPosition(viewW - infoPanel.getWidth() - DesignTokens.SPACE_M,
             viewH - infoPanel.getHeight() - DesignTokens.SPACE_M);
+        // 信息面板宽度随主牌/进贡等文案变化；重排后同步重算顶部状态栏空档，
+        // 避免播放中状态栏可用宽度滞后而与信息面板重叠或留白（CodeRabbit 指摘）。
+        if (viewW > 0 && viewH > 0) {
+            layoutStatusBar(viewW, viewH);
+        }
     }
 
     private void updatePlayersPanel() {

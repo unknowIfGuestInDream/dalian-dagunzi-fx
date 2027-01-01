@@ -179,12 +179,10 @@ jobs:
         if: matrix.platform != 'windows'
         shell: bash
         run: |
-          PACKAGE_ARGS=()
-          if [ "${{ matrix.platform }}" = "linux" ]; then
-            PACKAGE_ARGS+=(--linux-package-name "dalian-dagunzi")
-          fi
+          # 产出便携 app-image：一个「解压即运行」的应用目录（含启动器 + 运行时），而非需要安装的
+          # 安装包（.deb/.dmg）。用户下载 artifact 后解压，直接运行目录内的启动器即可（issue #219）。
           jpackage \
-            --type ${{ matrix.package-type }} \
+            --type app-image \
             --name "大连打滚子" \
             --app-version ${{ steps.version.outputs.version }} \
             --input build/app \
@@ -194,8 +192,7 @@ jobs:
             --description "大连打滚子纸牌游戏" \
             --vendor "tlcsdm" \
             --java-options "-Dfile.encoding=UTF-8" \
-            --java-options "--enable-native-access=ALL-UNNAMED" \
-            "${PACKAGE_ARGS[@]}"
+            --java-options "--enable-native-access=ALL-UNNAMED"
 
       # Windows 下 jpackage.exe 的 JDK 启动器用 JLI_CmdToArgs 以 ANSI 代码页(CP_ACP)
       # 解析命令行；英文语系 runner 的 ACP 为 windows-1252 无法表示中文，`--name
@@ -246,7 +243,7 @@ jobs:
           # 行内不加引号——jpackage 的 argfile 解析器在引号内会把反斜杠当转义符，
           # 从而吃掉 Windows 路径里的 `\`；runner 路径不含空格，逐行未加引号最稳妥。
           $argfileLines = @(
-            "--type", $packageType,
+            "--type", "app-image",
             "--name", "dalian-dagunzi",
             "--app-version", $appVersion,
             "--input", $inputDir,
@@ -277,25 +274,21 @@ jobs:
             throw "jpackage 失败，退出码 $($process.ExitCode)"
           }
 
-      - name: Prepare artifact
+      - name: Verify app-image
         shell: bash
         run: |
-          rm -rf artifact
-          mkdir -p artifact
-          if [ -d dist ]; then
-            find dist -maxdepth 1 -type f -name "*.${{ matrix.package-type }}" -exec cp {} artifact/ \;
-          fi
-          if [ "${{ matrix.platform }}" = "windows" ] && [ -z "$(find artifact -maxdepth 1 -type f -name "*.${{ matrix.package-type }}" -print -quit)" ]; then
-            find . -maxdepth 1 -type f -name "*.${{ matrix.package-type }}" -exec cp {} artifact/ \;
-          fi
-          if [ -z "$(find artifact -maxdepth 1 -type f -name "*.${{ matrix.package-type }}" -print -quit)" ]; then
-            echo "::error::未找到 ${{ matrix.platform }} 的 jpackage 产物"
+          # app-image 是一个目录（Windows/Linux 为 <name>/，macOS 为 <name>.app）。
+          # 直接作为 artifact 上传，upload-artifact 会自动打成 zip；用户解压后运行目录内启动器即可。
+          if [ -z "$(ls -A dist 2>/dev/null)" ]; then
+            echo "::error::未在 dist/ 找到 ${{ matrix.platform }} 的 app-image 便携产物"
             exit 1
           fi
+          echo "dist 内容："
+          ls -la dist
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: dalian-dagunzi-jpackage-${{ matrix.os }}
-          path: artifact/
+          path: dist/
           retention-days: 7
