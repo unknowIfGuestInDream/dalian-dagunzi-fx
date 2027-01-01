@@ -759,7 +759,7 @@ class EasyAITest {
             new Player(3, "P3", false)
         };
         GameEngine engine = new GameEngine(players);
-        engine.startNewRound();
+        engine.startNewRound(new java.util.Random(20260219L));
         engine.declareTrump(0, Suit.HEART);
         List<Card> kittyCards = players[0].getHand().stream()
             .filter(c -> c.getRank() != Rank.SMALL_JOKER && c.getRank() != Rank.BIG_JOKER)
@@ -809,7 +809,7 @@ class EasyAITest {
             new Player(3, "P3", false)
         };
         GameEngine engine = new GameEngine(players);
-        engine.startNewRound();
+        engine.startNewRound(new java.util.Random(20260219L));
         engine.declareTrump(0, Suit.HEART);
         List<Card> kittyCards = players[0].getHand().stream()
             .filter(c -> c.getRank() != Rank.SMALL_JOKER && c.getRank() != Rank.BIG_JOKER)

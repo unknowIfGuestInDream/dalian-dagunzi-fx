@@ -197,6 +197,33 @@ class MediumAITest {
     }
 
     @Test
+    void testDoesNotLeadPointSmallTrumpGroupThatCanBeOverTrumped() {
+        // 残局领出「小主分牌棒子」前须考虑末家：若场上仍有更大的主牌，不应甩出去被管上倒送分。
+        Player[] players = newPlayers();
+        GameEngine engine = newEngineWithTrump(players, Suit.HEART); // 主红桃，级3
+        CardTracker tracker = new CardTracker(); // 全新：更大的主牌（王/3/2/红桃JQKA）都可能在末家手里
+
+        Player leader = players[engine.getCurrentPlayerIndex()];
+        leader.getHand().clear();
+        // 残局手牌：一对红桃10（小主分牌，每张10分）+ 几张非主非分单牌
+        Card heart10a = new Card(Suit.HEART, Rank.TEN, 900);
+        Card heart10b = new Card(Suit.HEART, Rank.TEN, 901);
+        Card club7 = new Card(Suit.CLUB, Rank.SEVEN, 902);
+        Card club8 = new Card(Suit.CLUB, Rank.EIGHT, 903);
+        Card club9 = new Card(Suit.CLUB, Rank.NINE, 904);
+        leader.addCards(List.of(heart10a, heart10b, club7, club8, club9));
+
+        MediumAI ai = new MediumAI(tracker);
+        List<Card> chosen = ai.chooseCards(leader, engine);
+
+        // 不应领出会被末家大主管上、倒送 20 分的红桃10棒子，应改走安全单张
+        boolean ledHeart10Pair = chosen.size() == 2
+            && chosen.stream().allMatch(c -> c.getRank() == Rank.TEN && c.getSuit() == Suit.HEART);
+        assertFalse(ledHeart10Pair,
+            "不应领出会被末家大主管上的小主分牌棒子（红桃10对），避免倒送分");
+    }
+
+    @Test
     void testHardAiCashesBossWhenLeading() {
         Player[] players = newPlayers();
         GameEngine engine = newEngineWithTrump(players, Suit.HEART);

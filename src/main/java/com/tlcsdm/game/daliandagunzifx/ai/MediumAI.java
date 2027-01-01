@@ -134,9 +134,9 @@ public class MediumAI implements AIStrategy {
     public List<Card> chooseCards(Player player, GameEngine engine) {
         PlayType trickType = engine.getCurrentTrickPlayType();
         if (trickType == null) {
-            // 领出时考虑主动出对子(棒子)或滚子
+            // 领出时考虑主动出对子(棒子)或滚子，但须借记牌器确认"小主组合"不会被末家大主管上
             List<Card> leadMulti = easyAI.chooseLeadMulti(player, engine);
-            if (leadMulti != null) {
+            if (leadMulti != null && isSafeLeadMulti(player, leadMulti, engine)) {
                 return leadMulti;
             }
             return List.of(chooseCard(player, engine));
@@ -349,6 +349,28 @@ public class MediumAI implements AIStrategy {
         return validCards.stream()
             .min(Comparator.comparingInt(trumpInfo::getCardStrength))
             .orElse(validCards.get(0));
+    }
+
+    /**
+     * 判断 EasyAI 给出的领出组合是否安全可出。强副牌(A/K)棒/滚属非主牌组合，照常领出；
+     * 若是「小主棒/滚」（小主牌成组的小掉主），须借记牌器确认该主牌为绝对赢张
+     * （场上含末家都没有更大的主牌能管上），否则放弃该组合、改走单张领出，
+     * 避免盲目甩小主棒/滚被对手大主管上倒送分（issue #219：掉主考虑末家）。
+     * <p>供 HardAI 领出时复用同一安全判断（{@code fallbackAI.isSafeLeadMulti}）。
+     */
+    public boolean isSafeLeadMulti(Player player, List<Card> leadMulti, GameEngine engine) {
+        TrumpInfo trumpInfo = engine.getTrumpInfo();
+        Card sample = leadMulti.get(0);
+        if (!trumpInfo.isTrump(sample)) {
+            return true;
+        }
+        // 小主组合不含分牌时，即便被末家大主管上也不送分，允许清主；
+        // 含分牌(5/10/K)时才要求为绝对赢张，避免被末家大主管上倒送分。
+        boolean hasPoints = leadMulti.stream().anyMatch(c -> c.getPoints() > 0);
+        if (!hasPoints) {
+            return true;
+        }
+        return isBossTrump(player, sample, engine);
     }
 
     /**

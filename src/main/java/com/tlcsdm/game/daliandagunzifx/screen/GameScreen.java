@@ -631,20 +631,52 @@ public class GameScreen extends BaseStageScreen {
         }
 
         if (isFirstRound) {
-            setStatus("第一局：你有大王，可亮王定庄并自选主牌花色，或选择不叫");
+            Rank level = engine.getTeamLevels()[players[0].getTeam()];
+            Map<Suit, Integer> levelCounts = new EnumMap<>(Suit.class);
+            for (Card card : players[0].getHand()) {
+                if (card.getRank() == level && card.getSuit() != null) {
+                    levelCounts.merge(card.getSuit(), 1, Integer::sum);
+                }
+            }
+            boolean anyLevelSuit = levelCounts.values().stream().anyMatch(c -> c >= 1);
             actionTable.clearChildren();
-            // 由用户根据自己的牌决定叫哪个主牌花色（不再由系统随机指定）
-            for (Suit suit : Suit.values()) {
-                final Suit s = suit;
-                actionTable.add(UiUtils.button("亮王叫" + suit.getDisplayName(),
-                    assets.getDangerButtonStyle(), () -> {
+            if (anyLevelSuit) {
+                // 叫某花色作主，须持有该花色的级牌（如打3要梅花须有梅花3）——按用户诉求，
+                // 不能凭空指定花色。各花色持有的级牌张数一并展示，便于理解"张数越多越硬"。
+                setStatus("第一局：你有大王可定庄；想叫哪门作主牌，须持有该门的 "
+                    + level.getDisplayName() + "（括号内为你持有的张数），或选择不叫");
+                for (Suit suit : Suit.values()) {
+                    int count = levelCounts.getOrDefault(suit, 0);
+                    final Suit s = suit;
+                    TextButton btn = new TextButton("叫" + suit.getDisplayName()
+                        + "（" + count + "张" + level.getDisplayName() + "）", assets.getDangerButtonStyle());
+                    UiUtils.onClick(btn, () -> {
+                        if (btn.isDisabled()) {
+                            return;
+                        }
                         actionTable.clearChildren();
                         engine.declareTrump(0, s);
                         setStatus("你亮王定庄，主牌：" + s.getDisplayName());
                         updateInfoPanel();
                         updateHumanHand();
                         afterTrumpDeclared(engine.getDealerIndex());
-                    })).width(118).height(44).padRight(6);
+                    });
+                    btn.setDisabled(count < 1);
+                    actionTable.add(btn).width(150).height(44).padRight(6);
+                }
+            } else {
+                // 有大王但无任何级牌：亮王定庄、随机定花色（兜底，符合规则文档"首局亮王"）
+                setStatus("第一局：你有大王但无 " + level.getDisplayName()
+                    + " 级牌，可亮王定庄（随机花色）或不叫");
+                actionTable.add(UiUtils.button("亮王定庄（随机花色）",
+                    assets.getDangerButtonStyle(), () -> {
+                        actionTable.clearChildren();
+                        Suit randomSuit = engine.declareTrumpRandomSuit(0);
+                        setStatus("你亮王定庄，主牌：" + randomSuit.getDisplayName());
+                        updateInfoPanel();
+                        updateHumanHand();
+                        afterTrumpDeclared(engine.getDealerIndex());
+                    })).width(190).height(44).padRight(6);
             }
             actionTable.add(UiUtils.button("不叫", assets.getButtonStyle(), this::humanPassTrump))
                 .width(90).height(44);
@@ -774,26 +806,41 @@ public class GameScreen extends BaseStageScreen {
     }
 
     /**
-     * 首局 AI 亮王后，由 AI 根据自己手牌选择主牌花色（不再随机指定）：
-     * 优先选持有当前级牌的花色（借 {@link AIStrategy#chooseTrumpSuit} 按牌力取舍），
-     * 没有级牌时退回手牌最长的花色，以最大化主牌控制力。
+     * 首局 AI 亮王后，由 AI 根据自己手牌选择主牌花色：<strong>只叫自己持有级牌的花色</strong>
+     * （如打3只叫自己有 3 的那门；按用户诉求，叫某花色须持该花色级牌），级牌越多越优先、同数取手牌最长者；
+     * 若一张级牌都没有，则亮王随机定花色兜底（符合规则文档"首局亮王"）。
      */
     private Suit firstRoundAiTrumpSuit(Player ai) {
         Rank level = engine.getTeamLevels()[ai.getTeam()];
-        Suit chosen = aiStrategy.chooseTrumpSuit(ai, level, 1);
-        if (chosen != null) {
-            return chosen;
-        }
-        Map<Suit, Integer> counts = new EnumMap<>(Suit.class);
+        Map<Suit, Integer> levelCounts = new EnumMap<>(Suit.class);
+        Map<Suit, Integer> suitCounts = new EnumMap<>(Suit.class);
         for (Card c : ai.getHand()) {
-            if (c.getSuit() != null) {
-                counts.merge(c.getSuit(), 1, Integer::sum);
+            if (c.getSuit() == null) {
+                continue;
+            }
+            suitCounts.merge(c.getSuit(), 1, Integer::sum);
+            if (c.getRank() == level) {
+                levelCounts.merge(c.getSuit(), 1, Integer::sum);
             }
         }
-        return counts.entrySet().stream()
-            .max(Map.Entry.comparingByValue())
-            .map(Map.Entry::getKey)
-            .orElse(Suit.values()[0]);
+        Suit best = null;
+        int bestLevel = 0;
+        int bestTotal = -1;
+        for (Map.Entry<Suit, Integer> e : levelCounts.entrySet()) {
+            int lv = e.getValue();
+            int total = suitCounts.getOrDefault(e.getKey(), 0);
+            if (lv > bestLevel || (lv == bestLevel && total > bestTotal)) {
+                bestLevel = lv;
+                bestTotal = total;
+                best = e.getKey();
+            }
+        }
+        if (best != null) {
+            return best;
+        }
+        // 无任何级牌：随机定花色兜底
+        Suit[] suits = Suit.values();
+        return suits[java.util.concurrent.ThreadLocalRandom.current().nextInt(suits.length)];
     }
 
     private void declareTrumpFromKittyWithDelay() {

@@ -190,9 +190,10 @@ public class HardAI implements AIStrategy {
         lastSearchExceptions = 0;
         PlayType trickType = engine.getCurrentTrickPlayType();
         if (trickType == null) {
-            // 领出时考虑主动出对子(棒子)或滚子
+            // 领出时考虑主动出对子(棒子)或滚子；但残局「小主分牌组合」须经带记牌器的 MediumAI
+            // 推演末家能否管上，不安全则放弃该组合改走单张，避免甩小主分牌被管上倒送分（issue #219）。
             List<Card> leadMulti = rolloutAI.chooseLeadMulti(player, engine);
-            if (leadMulti != null) {
+            if (leadMulti != null && fallbackAI.isSafeLeadMulti(player, leadMulti, engine)) {
                 return leadMulti;
             }
             return List.of(chooseCard(player, engine));
