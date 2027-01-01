@@ -1088,23 +1088,8 @@ public class GameScreen extends BaseStageScreen {
             ? winner + "获胜！升 " + result.getLevelChange() + " 级"
             : winner + "反庄坐庄（本局不升级）";
 
-        boolean gameWon = false;
-        if (result.getWinningTeam() >= 0 && result.getLevelChange() > 0) {
-            Rank[] levels = engine.getTeamLevels();
-            int team = result.getWinningTeam();
-            int newVal = levels[team].getValue() + result.getLevelChange();
-            if (newVal > Rank.TEN.getValue()) {
-                gameWon = true;
-                levels[team] = Rank.TEN;
-            } else {
-                for (Rank r : Rank.values()) {
-                    if (r.getValue() == newVal && r != Rank.SMALL_JOKER && r != Rank.BIG_JOKER) {
-                        levels[team] = r;
-                        break;
-                    }
-                }
-            }
-        }
+        // 升级写回已由引擎 calculateRoundResult() 闭环完成（RULE-01/ARCH-01），UI 只读结算结果
+        boolean gameWon = engine.isGameWon();
 
         StringBuilder statusMsg = new StringBuilder();
         if (gameWon) {
@@ -1128,9 +1113,7 @@ public class GameScreen extends BaseStageScreen {
         actionTable.add(UiUtils.button(gameWon ? "新游戏" : "下一局", assets.getButtonStyle(), () -> {
             actionTable.clearChildren();
             if (finalGameWon) {
-                Rank[] lvls = engine.getTeamLevels();
-                lvls[0] = Rank.THREE;
-                lvls[1] = Rank.THREE;
+                engine.resetLevelsForNewGame();
             }
             startNewRound();
         })).width(140).height(48).padRight(8);

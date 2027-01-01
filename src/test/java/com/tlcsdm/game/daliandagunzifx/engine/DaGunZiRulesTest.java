@@ -233,16 +233,25 @@ class DaGunZiRulesTest {
     }
 
     @Nested
-    @DisplayName("升级（规则：闲家<120庄家升级；≥120闲家反庄但不升级；≥120且抠底额外+1）")
+    @DisplayName("升级（规则：闲家<120且庄家保底才升级；≥120闲家反庄不升级；≥120且抠底额外+1）")
     class UpgradeRules {
 
         @Test
-        @DisplayName("闲家<120：庄家队升级1级")
+        @DisplayName("闲家<120且庄家保底（赢最后一墩）：庄家队升级1级")
         void testDeclarerUpgradesWhenDefenderUnder120() {
             RoundResult r = new RoundResult(80, 0);
             assertTrue(r.isDeclarerWins());
             assertEquals(0, r.getWinningTeam(), "庄家队(0)获胜");
-            assertEquals(1, r.getLevelChange(), "庄家升1级");
+            assertEquals(1, r.getLevelChange(), "庄家保底成功升1级");
+        }
+
+        @Test
+        @DisplayName("闲家<120但保底失败（闲家抠底没够120）：庄家换庄继续但不升级（issue #221 评审）")
+        void testDeclarerNoUpgradeWhenBaodiFails() {
+            RoundResult r = new RoundResult(80, 0, 0, true);
+            assertTrue(r.isDeclarerWins(), "闲家<120，庄家方继续坐庄");
+            assertEquals(0, r.getWinningTeam(), "庄家队(0)继续坐庄");
+            assertEquals(0, r.getLevelChange(), "保底失败→不升级");
         }
 
         @Test

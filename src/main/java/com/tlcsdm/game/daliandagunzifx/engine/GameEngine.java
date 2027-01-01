@@ -60,6 +60,10 @@ public class GameEngine {
     private int previousTributeCount;
     private boolean lastTrickWonByDefender;
     private int nextDealerIndex;
+    // 本局结算是否已应用升级写回：保证同一局的结算只升一次级（幂等），避免重复结算重复升级。
+    private boolean roundResultApplied;
+    // 是否已有队伍"打碎10"赢下整局游戏（升级写回时置位，开新游戏 resetLevelsForNewGame 清零）。
+    private boolean gameWon;
     // 活棒（true）：领出棒子/滚子时，跟牌方不强制拆/保持牌组，可自由出同花色单张等。
     // 死棒（false）：跟牌方手中有同花色对子/三条时必须保持牌组完整。默认活棒。
     private boolean liveBang = true;
@@ -114,6 +118,7 @@ public class GameEngine {
         totalCardsPlayed = 0;
         trickCardsPlayed = 0;
         lastTrickWonByDefender = false;
+        roundResultApplied = false;
         currentTrickPlayType = null;
         kitty = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
@@ -917,7 +922,54 @@ public class GameEngine {
         } else {
             nextDealerIndex = (dealerIndex + 1) % 4; // 顺时针下一个（闲家）
         }
+
+        // 升级写回收敛进引擎（RULE-01/ARCH-01）：作为唯一结算入口在此更新 teamLevels，
+        // 并以 roundResultApplied 保证同一局只应用一次（幂等，重复结算不会重复升级）。UI 只读结果。
+        if (!roundResultApplied) {
+            applyLevelUpgrade(result);
+            roundResultApplied = true;
+        }
         return result;
+    }
+
+    /**
+     * 将本局结算的升级级数写回胜利方的 {@link #teamLevels}：从当前级牌加 {@code levelChange} 级，
+     * 封顶于 10（超过 10 即"打碎 10"赢下整局，置 {@link #gameWon} 并停在 10）。无升级（0 级）时不改动。
+     */
+    private void applyLevelUpgrade(RoundResult result) {
+        int team = result.getWinningTeam();
+        if (team < 0 || result.getLevelChange() <= 0) {
+            return;
+        }
+        int newVal = teamLevels[team].getValue() + result.getLevelChange();
+        if (newVal > Rank.TEN.getValue()) {
+            gameWon = true;
+            teamLevels[team] = Rank.TEN;
+            return;
+        }
+        for (Rank r : Rank.values()) {
+            if (r.getValue() == newVal && r != Rank.SMALL_JOKER && r != Rank.BIG_JOKER) {
+                teamLevels[team] = r;
+                break;
+            }
+        }
+    }
+
+    /**
+     * 是否已有队伍"打碎 10"赢下整局游戏。UI 据此展示"游戏结束"并提供"新游戏"。
+     */
+    public boolean isGameWon() {
+        return gameWon;
+    }
+
+    /**
+     * 开始新一局整局游戏：双方级牌复位为 3、清除"打碎 10"标志。UI 在玩家点击"新游戏"时调用，
+     * 替代旧版在 UI 层直接改 {@code getTeamLevels()} 返回数组的做法（封装 teamLevels）。
+     */
+    public void resetLevelsForNewGame() {
+        teamLevels[0] = Rank.THREE;
+        teamLevels[1] = Rank.THREE;
+        gameWon = false;
     }
 
     public int getKittyBloods() {
@@ -1087,6 +1139,8 @@ public class GameEngine {
         copy.previousTributeCount = this.previousTributeCount;
         copy.lastTrickWonByDefender = this.lastTrickWonByDefender;
         copy.nextDealerIndex = this.nextDealerIndex;
+        copy.roundResultApplied = this.roundResultApplied;
+        copy.gameWon = this.gameWon;
         copy.liveBang = this.liveBang;
         return copy;
     }

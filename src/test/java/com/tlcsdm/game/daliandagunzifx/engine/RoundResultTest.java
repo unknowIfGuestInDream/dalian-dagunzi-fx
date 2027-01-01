@@ -34,10 +34,28 @@ class RoundResultTest {
 
     @Test
     void testDeclarerWins() {
+        // 2 参构造默认庄家赢最后一墩（保底成功）→ 升1级
         RoundResult result = new RoundResult(100, 0);
         assertTrue(result.isDeclarerWins());
         assertEquals(0, result.getWinningTeam());
         assertEquals(1, result.getLevelChange());
+    }
+
+    @Test
+    void testDeclarerNoUpgradeWhenBaodiFails() {
+        // 闲家<120 但闲家赢最后一墩（抠底）→ 庄家没保底 → 换庄继续但不升级（issue #221 评审确认）
+        RoundResult r = new RoundResult(100, 0, 0, true);
+        assertTrue(r.isDeclarerWins(), "闲家<120，庄家方继续坐庄");
+        assertEquals(0, r.getWinningTeam(), "庄家队(0)继续坐庄");
+        assertEquals(0, r.getLevelChange(), "保底失败→不升级");
+
+        // 对照：同样<120 但庄家保底成功 → 升1级
+        RoundResult ok = new RoundResult(100, 0, 0, false);
+        assertEquals(1, ok.getLevelChange(), "保底成功→升1级");
+
+        // 扣王也需保底才计入：保底失败时扣王级一并作废
+        RoundResult koWangNoBaodi = new RoundResult(100, 0, 2, true);
+        assertEquals(0, koWangNoBaodi.getLevelChange(), "保底失败时扣王级也不计");
     }
 
     @Test
