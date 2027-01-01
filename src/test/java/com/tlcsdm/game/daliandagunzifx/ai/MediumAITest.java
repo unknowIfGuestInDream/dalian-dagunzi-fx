@@ -76,6 +76,15 @@ class MediumAITest {
         }
     }
 
+    /**
+     * 标记记牌器中某点数（含王，跨全部花色/副牌）的全部牌为已打出。
+     */
+    private static void markWholeRankPlayed(CardTracker tracker, Rank rank) {
+        for (Card c : tracker.getRankRemainingCards(rank)) {
+            tracker.cardPlayed(c, 1);
+        }
+    }
+
     @Test
     void testCashesBossWhenLeading() {
         Player[] players = newPlayers();
@@ -153,6 +162,38 @@ class MediumAITest {
         assertTrue(leader.getHand().contains(chosen));
         assertEquals(0, chosen.getPoints(),
             "无绝对赢张时应沿用原策略，领出非分牌而非送出 K 的分值");
+    }
+
+    @Test
+    void testForcedTrumpLeadCashesBossTrumpConsideringLastPlayer() {
+        // 「掉主」只剩主牌时，应领出对手（含末家）都无法盖过的绝对赢张主牌，而非盲目甩最小的小主被管上。
+        Player[] players = newPlayers();
+        GameEngine engine = newEngineWithTrump(players, Suit.HEART); // 主红桃，级3
+
+        CardTracker tracker = new CardTracker();
+        // 大小王、所有 2、所有 3，以及红桃 7~A 均已打出；唯独红桃 5 仍在场（可能落在末家手里）。
+        markWholeRankPlayed(tracker, Rank.BIG_JOKER);
+        markWholeRankPlayed(tracker, Rank.SMALL_JOKER);
+        markWholeRankPlayed(tracker, Rank.TWO);
+        markWholeRankPlayed(tracker, Rank.THREE);
+        for (Rank r : new Rank[]{Rank.SEVEN, Rank.EIGHT, Rank.NINE, Rank.TEN,
+            Rank.JACK, Rank.QUEEN, Rank.KING, Rank.ACE}) {
+            markRankPlayed(tracker, Suit.HEART, r);
+        }
+
+        Player leader = players[engine.getCurrentPlayerIndex()];
+        leader.getHand().clear();
+        // 手中只剩两张主牌（红桃4、红桃6）——触发「只剩主牌」分支
+        Card heart4 = new Card(Suit.HEART, Rank.FOUR, 900);
+        Card heart6 = new Card(Suit.HEART, Rank.SIX, 901);
+        leader.addCards(List.of(heart4, heart6));
+
+        MediumAI ai = new MediumAI(tracker);
+        Card chosen = ai.chooseCard(leader, engine);
+
+        // 红桃5 未知可能在末家手里 → 红桃4 会被管上；红桃6 是绝对赢张，应领红桃6
+        assertEquals(Rank.SIX, chosen.getRank(),
+            "应领出绝对赢张红桃6（考虑到红桃5 可能在末家手里），而非被管上的最小红桃4");
     }
 
     @Test

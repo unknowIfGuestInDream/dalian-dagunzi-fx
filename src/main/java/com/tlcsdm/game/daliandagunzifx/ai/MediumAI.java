@@ -328,11 +328,20 @@ public class MediumAI implements AIStrategy {
                 .orElse(validCards.get(0));
         }
 
-        // 只剩主牌，优先出非特殊的小主牌：避免送分、不拆棒子/滚子，再省下大主牌控场
+        // 只剩主牌：先借记牌器找出"对手（含末家）已无法盖过"的最小非特殊主牌（boss 主牌），
+        // 稳赢此墩并逼出对手主牌；找不到绝对赢张时才退回领出最小非特殊主牌（省下大主牌控场）。
+        // 这正是对「掉主时没考虑末家会出 2/主牌级/王」的修复：确认全场没有更大的主牌能管上才主动领。
         List<Card> nonSpecialTrump = trumpCards.stream()
             .filter(c -> !easyAI.isSpecialTrump(c, trumpInfo))
             .collect(Collectors.toList());
         if (!nonSpecialTrump.isEmpty()) {
+            Card bossTrump = nonSpecialTrump.stream()
+                .filter(c -> isBossTrump(player, c, engine))
+                .min(Comparator.comparingInt(trumpInfo::getCardStrength))
+                .orElse(null);
+            if (bossTrump != null) {
+                return bossTrump;
+            }
             return nonSpecialTrump.stream()
                 .min(easyAI.leadTrumpComparator(player.getHand(), trumpInfo))
                 .orElse(nonSpecialTrump.get(0));
@@ -340,6 +349,40 @@ public class MediumAI implements AIStrategy {
         return validCards.stream()
             .min(Comparator.comparingInt(trumpInfo::getCardStrength))
             .orElse(validCards.get(0));
+    }
+
+    /**
+     * 借助记牌器判断某张主牌是否为「绝对赢张主牌」：场上（未打出、且不在自己手中）没有任何主牌比它大。
+     * <p>
+     * 用于只能领主牌时优先领出对手——<strong>包括最后出牌的末家</strong>——都无法管上的最小主牌，
+     * 稳赢此墩、逼出对手主牌，而非盲目甩小主被 2/主牌级/王 管上倒送分（回应 issue #219
+     * 「掉主没考虑末家会出 2、3、王」）。对全场所有未知主牌保守取「威胁」，故只在真正不可被压时才返回
+     * {@code true}，不会误判为可赢。
+     */
+    private boolean isBossTrump(Player player, Card card, GameEngine engine) {
+        TrumpInfo trumpInfo = engine.getTrumpInfo();
+        int strength = trumpInfo.getCardStrength(card);
+        List<Card> candidates = new ArrayList<>();
+        candidates.addAll(cardTracker.getRankRemainingCards(Rank.BIG_JOKER));
+        candidates.addAll(cardTracker.getRankRemainingCards(Rank.SMALL_JOKER));
+        candidates.addAll(cardTracker.getRankRemainingCards(Rank.TWO));
+        candidates.addAll(cardTracker.getRankRemainingCards(trumpInfo.getTrumpRank()));
+        if (trumpInfo.getTrumpSuit() != null) {
+            candidates.addAll(cardTracker.getSuitRemainingCards(trumpInfo.getTrumpSuit()));
+        }
+        for (Card c : candidates) {
+            if (!trumpInfo.isTrump(c)) {
+                continue;
+            }
+            // 更大的主牌若在自己手中则不构成威胁；否则（可能落在任一对手/末家手里）保守视为威胁
+            if (player.getHand().contains(c)) {
+                continue;
+            }
+            if (trumpInfo.getCardStrength(c) > strength) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
