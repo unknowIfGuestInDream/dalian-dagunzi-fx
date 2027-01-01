@@ -32,12 +32,54 @@ jobs:
         shell: bash
         run: ./gradlew clean appImage -x test --no-daemon
 
+      - name: Create custom JRE with jlink
+        shell: bash
+        env:
+          JAVA_VERSION: '25'
+        run: |
+          set -e
+          # 精简 JRE 模块集：在 jdeps 结果上合并保守模块（含 jdk.unsupported，供 LWJGL 的
+          # sun.misc.Unsafe 使用）。运行时依赖目录同时包含多平台 natives，会让 jdeps 因
+          # 「同名模块多版本」报错，故 jdeps 失败时回退到与 Windows 打包(scripts/jre.ps1)一致的保守集。
+          CONSERVATIVE_MODULES=java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.prefs,java.xml,jdk.unsupported
+          APP_JAR="build/app/dalian-dagunzi.jar"
+          LIB_PATH="build/app/lib"
+          JLINK_MODULE_PATH="$JAVA_HOME/jmods"
+          JDEPS_MODULE_PATH="$JLINK_MODULE_PATH"
+          if [ -d "$LIB_PATH" ]; then
+            JDEPS_MODULE_PATH="$JDEPS_MODULE_PATH:$LIB_PATH"
+          fi
+          if [ ! -f "$APP_JAR" ]; then
+            echo "::error::未找到应用 Jar：$APP_JAR"
+            exit 1
+          fi
+          MODULES="$CONSERVATIVE_MODULES"
+          if DETECTED=$(jdeps --ignore-missing-deps --multi-release "$JAVA_VERSION" \
+              --module-path "$JDEPS_MODULE_PATH" --print-module-deps "$APP_JAR" 2>/dev/null); then
+            DETECTED=$(printf '%s' "$DETECTED" | tr ',' '\n' | grep -E '^(java|jdk|javafx)\.' | paste -sd, - || true)
+            if [ -n "$DETECTED" ]; then
+              MODULES=$(printf '%s\n%s\n' "$CONSERVATIVE_MODULES" "$DETECTED" \
+                | tr ',' '\n' | awk 'NF && !seen[$0]++' | paste -sd, -)
+            fi
+          fi
+          echo "jlink 最终模块集合：$MODULES"
+          rm -rf jre
+          jlink \
+            --module-path "$JLINK_MODULE_PATH" \
+            --add-modules "$MODULES" \
+            --strip-debug --no-header-files --no-man-pages --compress=zip-6 \
+            --output jre
+
       - name: Prepare distribution
         shell: bash
         run: |
           mkdir -p dist
           cp build/app/dalian-dagunzi.jar dist/
           cp -r build/app/lib dist/
+          # 内置精简 JRE 与启动脚本，使 macOS/Ubuntu 压缩包开箱即用（修复产物过小、需自备 Java 的问题）
+          cp -r jre dist/
+          cp scripts/unix/start.sh dist/
+          chmod +x dist/start.sh
           cp LICENSE dist/
           cp README.md dist/
           mkdir -p dist/docs
